@@ -4,11 +4,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Twitch Bowl</title>
 <!--
-  TWITCH BOWL, version 4: the whole overlay and its editor in one file.
+  TWITCH BOWL, version 5: the whole overlay and its editor in one file.
 
   - Inside Mix It Up or OBS, it shows only the overlay: a bowl that fills with balls.
   - Opened straight from your computer in Chrome (double-click), it shows the editor.
   - Add #edit to the end of the address to force the editor, or #overlay to force the overlay.
+  - #dock shows a small control panel for an OBS Custom Browser Dock.
 
   bowl-guide.html explains every part of this file. MIXITUP_SETUP.md says how to put it on stream.
   Mix It Up rewrites a dollar sign followed by letters, and a word wrapped in curly brackets,
@@ -146,6 +147,14 @@
   dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
   dialog textarea { width: 100%; height: 260px; margin: 8px 0; font: 12px/1.4 Consolas, monospace; resize: vertical; }
   a { color: var(--accent); }
+  /* ---------- Dock: a small control panel for OBS ---------- */
+  body.docking { overflow: auto; background: var(--page); color: var(--text); font: 13px/1.4 system-ui, "Segoe UI", sans-serif; }
+  .docking #stage-box { display: none; }
+  #dock { padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  #dock h2 { margin: 0 0 6px; }
+  #dock .row { margin-top: 0; }
+  #dock button { padding: 6px 4px; }
+  #dock-status { color: var(--muted); min-height: 1.4em; }
   @media (max-width: 900px) {
     .editing main { grid-template-columns: minmax(0, 1fr); }
     .editing #stage-box { position: relative; top: 0; width: 100%; }
@@ -300,7 +309,7 @@
     </section>
 
     <section>
-      <h2>Gambling mode</h2>
+      <h2>Arcade mode (gambling)</h2>
       <label class="check"><input type="checkbox" data-check="gambling"> Pegs and walls on: balls bounce off them and may miss the bowl</label>
       <div class="row colors">
         <label>Follows<input type="checkbox" data-gamble="f"></label>
@@ -410,6 +419,45 @@
     <button id="dialog-close">Close</button>
   </div>
 </dialog>
+
+<!-- The OBS dock: buttons that send words to Mix It Up's "!bowl" command. Hidden unless #dock. -->
+<div id="dock" hidden="">
+  <section>
+    <h2>Arcade mode</h2>
+    <div class="row">
+      <button data-say="arcade on">On</button>
+      <button data-say="arcade off">Off</button>
+      <button data-say="arcade on 300">On, 5 min</button>
+    </div>
+  </section>
+  <section>
+    <h2>Leaf</h2>
+    <div class="row">
+      <button data-say="leaf on">On</button>
+      <button data-say="leaf off">Off</button>
+      <button data-say="leaf on 300">On, 5 min</button>
+    </div>
+  </section>
+  <section>
+    <h2>Bowl</h2>
+    <div class="row">
+      <button data-say="shake">Shake</button>
+      <button data-say="break">Break</button>
+      <button data-say="add 10">+10 balls</button>
+      <button id="dock-empty">Empty</button>
+    </div>
+  </section>
+  <p id="dock-status" role="status"></p>
+  <details>
+    <summary>Setup</summary>
+    <label class="setting" style="grid-template-columns: 1fr; margin-top: 8px">
+      <span>The "!bowl" command's ID in Mix It Up</span>
+      <input id="dock-command" type="text" spellcheck="false">
+    </label>
+    <button id="dock-test" class="wide">Test the connection</button>
+    <p class="hint">MIXITUP_SETUP.md, step 5, shows how to set this up.</p>
+  </details>
+</div>
 
 <!--
   SETTINGS. "Save a copy", "Copy for Mix It Up" and "Download Mix It Up widget" rewrite this block.
@@ -1135,11 +1183,48 @@ function leafBox(bowl, settings, shape) {
   return { x: bowl.dropX + bowl.leafX - width / 2, y: bowl.dropY + bowl.leafY - height / 2, width, height };
 }
 
-// The leaf's lower edge at a point across it. The leaf is treated as an oval, which is close
-// enough for droplets to hang right on its edge.
-function leafEdge(box, x) {
-  const across = Math.min(0.98, Math.abs(x - (box.x + box.width / 2)) / (box.width / 2));
-  return box.y + box.height / 2 + (box.height / 2) * LEAF_EDGE * Math.sqrt(1 - across * across);
+// Measures a leaf picture once: for each of 64 strips across it, where the leaf's top and
+// bottom edges are (as a part of the picture's height), or null where the strip is see-through.
+// This is what lets droplets slide to the real edge of any leaf picture.
+function measureLeaf(image) {
+  const strips = 64;
+  const rows = 128; // A small copy of the picture is plenty
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = strips;
+    canvas.height = rows;
+    const painter = canvas.getContext('2d', { willReadFrequently: true });
+    painter.drawImage(image, 0, 0, strips, rows);
+    const pixels = painter.getImageData(0, 0, strips, rows).data;
+    const shape = [];
+    for (let strip = 0; strip < strips; strip++) {
+      let top = -1;
+      let bottom = -1;
+      for (let row = 0; row < rows; row++) {
+        const solid = pixels[(row * strips + strip) * 4 + 3] > 128; // The 4th number is how see-through
+        if (solid && top < 0) top = row;
+        if (solid) bottom = row;
+      }
+      shape.push(top < 0 ? null : [top / rows, (bottom + 1) / rows]);
+    }
+    return shape;
+  } catch {
+    return null; // Couldn't read the picture: the oval below is used instead
+  }
+}
+
+// The leaf's top and bottom edges at a point across it, on the stage: [top, bottom], or null
+// if the leaf has a gap there. Without a measured shape, the leaf is treated as an oval.
+function leafEdge(box, x, shape) {
+  const part = (x - box.x) / box.width; // 0 at the left of the picture, 1 at the right
+  if (part < 0 || part >= 1) return null;
+  if (shape) {
+    const strip = shape[Math.floor(part * shape.length)];
+    return strip && [box.y + strip[0] * box.height, box.y + strip[1] * box.height];
+  }
+  const across = Math.min(0.98, Math.abs(part - 0.5) * 2);
+  const reach = (box.height / 2) * LEAF_EDGE * Math.sqrt(1 - across * across);
+  return [box.y + box.height / 2 - reach, box.y + box.height / 2 + reach];
 }
 
 // Builds a thick wall on the outer side of each stretch of the outline. Balls stop exactly on
@@ -1406,6 +1491,7 @@ async function createGame({ canvas, settings, state, save, onBreak }) {
     ownLooks[kind] = images.filter(Boolean).map((image) => makeBallSprite(image, settings.ballSize));
   }
   const leafPicture = await loadPicture(settings, settings.leafPicture);
+  const leafShape = leafPicture ? measureLeaf(leafPicture) : null;
 
   const balls = new Set(); // Balls in the bowl
   const debris = new Set(); // Balls falling away from a broken bowl
@@ -1423,6 +1509,7 @@ async function createGame({ canvas, settings, state, save, onBreak }) {
   let bubbles = [];
   let pegs = []; // Gambling mode pegs and walls in the physics world
   let gambling = state.gambling === true || (state.gambling !== false && settings.gambling); // Mix It Up can switch it
+  let leafOn = state.leaf === true || (state.leaf !== false && settings.leafMode); // Mix It Up can switch it
   let droplets = []; // Leaf mode: droplets on the leaf, oldest first
   let leafSwing = -1000; // Leaf mode: the step the leaf last let go of a droplet
   let splashes = [];
@@ -1484,10 +1571,14 @@ async function createGame({ canvas, settings, state, save, onBreak }) {
     Composite.add(engine.world, pegs);
   }
 
-  // Mix It Up can switch gambling on or off while live.
+  // Mix It Up can switch gambling and the leaf on or off while live.
   function setGambling(on) {
     gambling = on;
     setPegs();
+  }
+  function setLeaf(on) {
+    leafOn = on;
+    if (!on) droplets = []; // Their balls are still owed, so they just drop normally instead
   }
 
   function setPhase(next) {
@@ -1638,9 +1729,22 @@ async function createGame({ canvas, settings, state, save, onBreak }) {
   // time, so they fall in the order they started, and each ball keeps its picture.
   function startDroplet() {
     const box = leafBox(current.bowl, settings, leafPicture ? leafPicture.height / leafPicture.width : 0.43);
-    const x = box.x + box.width / 2 + random(-0.5, 0.5) * current.bowl.dropWidth;
-    const top = box.y + box.height * random(0.25, 0.45); // Somewhere on the upper half
-    droplets.push({ slot: dropped + droplets.length, x, top, edge: leafEdge(box, x), age: 0 });
+    // A random spot across the drop area where the leaf really is (a few tries, for gappy leaves).
+    let x = box.x + box.width / 2;
+    let edges = leafEdge(box, x, leafShape);
+    for (let i = 0; i < 8; i++) {
+      const tryX = box.x + box.width / 2 + random(-0.5, 0.5) * current.bowl.dropWidth;
+      const tryEdges = leafEdge(box, tryX, leafShape);
+      if (tryEdges) {
+        x = tryX;
+        edges = tryEdges;
+        break;
+      }
+    }
+    if (!edges) edges = [box.y + box.height / 2, box.y + box.height / 2]; // No leaf here at all
+    const [top, bottom] = edges;
+    // It forms on the upper part of the leaf at that spot, and slides to the bottom edge.
+    droplets.push({ slot: dropped + droplets.length, x, top: top + (bottom - top) * random(0.2, 0.45), edge: bottom, age: 0 });
   }
 
   // Where a droplet is now, and how big: [y, size, stretch].
@@ -1855,7 +1959,7 @@ async function createGame({ canvas, settings, state, save, onBreak }) {
 
   // Leaf mode: the leaf, bobbing a little after each drip, and the droplets on it.
   function drawLeaf() {
-    if (!settings.leafMode || !leafPicture) return;
+    if (!leafOn || !leafPicture) return;
     const box = leafBox(current.bowl, settings, leafPicture.height / leafPicture.width);
     const age = steps - leafSwing;
     const bob = 3 * Math.cos(age * 0.35) * Math.exp(-age * 0.1); // A springy bounce that dies down
@@ -2018,7 +2122,7 @@ async function createGame({ canvas, settings, state, save, onBreak }) {
   const dropTimer = setInterval(() => {
     const open = phase === 'filling' || phase === 'returning';
     if (!open || dropped >= wanted()) return;
-    if (!settings.leafMode) dropBall(true);
+    if (!leafOn) dropBall(true);
     else if (dropped + droplets.length < wanted()) startDroplet();
   }, DROP_EVERY);
   const stepTimer = setInterval(update, TICK);
@@ -2029,6 +2133,7 @@ async function createGame({ canvas, settings, state, save, onBreak }) {
     empty,
     shake,
     setGambling,
+    setLeaf,
     stop() {
       stopped = true;
       clearInterval(dropTimer);
@@ -2039,7 +2144,7 @@ async function createGame({ canvas, settings, state, save, onBreak }) {
       context.clearRect(0, 0, SIZE, SIZE);
     },
     // For checking what's happening, for example from the browser console.
-    info: () => ({ phase, inBowl: balls.size, falling: debris.size, dropped, limit: current.limit, bowl: current.bowl.name, pegs: pegs.length, bubbles: bubbles.length }),
+    info: () => ({ phase, inBowl: balls.size, falling: debris.size, dropped, limit: current.limit, bowl: current.bowl.name, pegs: pegs.length, bubbles: bubbles.length, droplets: droplets.length, leaf: leafOn, gambling }),
     positions: () => [...balls].map((ball) => [Math.round(ball.position.x), Math.round(ball.position.y)]),
   };
 }
@@ -2062,7 +2167,7 @@ let realGame = null;
 let breakWaiting = false; // breakBowl() was called before the game had loaded
 
 const realState = Object.assign(
-  { balls: 0, kinds: '', names: [], followers: [], bowlId: '', liveSeen: '', emptyToken: '', breaks: 0, gambling: null },
+  { balls: 0, kinds: '', names: [], followers: [], bowlId: '', liveSeen: '', emptyToken: '', breaks: 0, gambling: null, gamblingUntil: 0, leaf: null, leafUntil: 0 },
   readStorage(STORAGE.state),
 );
 realState.balls = Math.max(0, Math.floor(Number(realState.balls)) || 0);
@@ -2160,17 +2265,85 @@ function breakBowl() {
   else breakWaiting = true;
 }
 
-// Turns gambling mode on or off while live. Optional parameter: on = "on", "off" or "toggle"
-// ("toggle" if not given). Remembered until the next time it's called; the editor's setting
-// is used again after "Empty the real bowl".
-function setGambling(input) {
-  const word = String(pickValue(input, ['on', 'state', 'mode'])).trim().toLowerCase();
-  const now = realState.gambling === true || (realState.gambling !== false && activeSettings && activeSettings.gambling);
-  const on = ['on', 'true', 'yes', '1'].includes(word) ? true : ['off', 'false', 'no', '0'].includes(word) ? false : !now;
-  realState.gambling = on;
+// ---- Live switches: arcade (gambling) mode and the leaf ----
+// Mix It Up, the OBS dock and channel point redeems can switch these while live. Each is
+// true or false when switched, or null for "as set in the editor". It can also run out after
+// some seconds (gamblingUntil, leafUntil), going back to the editor's setting.
+const SWITCH_NAMES = { arcade: 'gambling', gamble: 'gambling', gambling: 'gambling', pegs: 'gambling', leaf: 'leaf' };
+const SWITCH_SETTINGS = { gambling: 'gambling', leaf: 'leafMode' };
+const ON_WORDS = ['on', 'true', 'yes', '1', 'start'];
+const OFF_WORDS = ['off', 'false', 'no', '0', 'stop'];
+
+function isOn(name) {
+  const forced = realState[name];
+  if (forced === true || forced === false) return forced;
+  return Boolean(activeSettings && activeSettings[SWITCH_SETTINGS[name]]);
+}
+
+function applySwitches() {
+  if (!realGame) return;
+  realGame.setGambling(isOn('gambling'));
+  realGame.setLeaf(isOn('leaf'));
+}
+
+// Turns a switch "on", "off" or the other way ("toggle", or any other word). With seconds,
+// it goes back to the editor's setting after that long.
+function flip(name, word, seconds) {
+  const on = ON_WORDS.includes(word) ? true : OFF_WORDS.includes(word) ? false : !isOn(name);
+  realState[name] = on;
+  realState[name + 'Until'] = seconds > 0 ? Date.now() + seconds * 1000 : 0;
   saveState();
-  note('Gambling mode ' + (on ? 'on' : 'off'));
-  if (realGame) realGame.setGambling(on);
+  applySwitches();
+  note((name === 'gambling' ? 'Arcade mode ' : 'Leaf ') + (on ? 'on' : 'off') + (seconds > 0 ? ' for ' + seconds + ' seconds' : ''));
+}
+
+// Switches whose time is up go back to the editor's setting. Checked once a second, and when
+// the overlay starts (the time may have run out while OBS was closed).
+function expireSwitches() {
+  for (const name of ['gambling', 'leaf']) {
+    if (realState[name + 'Until'] && Date.now() >= realState[name + 'Until']) {
+      realState[name] = null;
+      realState[name + 'Until'] = 0;
+      saveState();
+      applySwitches();
+      note((name === 'gambling' ? 'Arcade mode' : 'Leaf') + ' time is up');
+    }
+  }
+}
+setInterval(expireSwitches, 1000);
+
+// Parameter on = "on", "off" or "toggle" (toggle if not given), and optional seconds.
+function setGambling(input) {
+  flip('gambling', String(pickValue(input, ['on', 'state', 'mode'])).trim().toLowerCase(), toWholeNumber(pickValue(input, ['seconds', 'time'], false)));
+}
+function setLeaf(input) {
+  flip('leaf', String(pickValue(input, ['on', 'state', 'mode'])).trim().toLowerCase(), toWholeNumber(pickValue(input, ['seconds', 'time'], false)));
+}
+
+// One function for everything, as words: what Mix It Up's "!bowl" command, the OBS dock and
+// channel point redeems send. Parameter text, for example:
+//   arcade on | arcade off | arcade toggle | arcade on 300 (for 5 minutes) | arcade 300
+//   leaf on | leaf off | leaf on 60 | shake | shake 3 | break | empty | add 10
+function bowlCommand(input) {
+  const words = String(pickValue(input, ['text', 'command', 'do', 'args'])).trim().toLowerCase().split(/\s+/);
+  const [first, second = 'toggle', third] = words;
+  if (SWITCH_NAMES[first]) {
+    // "arcade 300" means on for 300 seconds
+    const timeOnly = toWholeNumber(second) > 0;
+    flip(SWITCH_NAMES[first], timeOnly ? 'on' : second, toWholeNumber(timeOnly ? second : third));
+  } else if (first === 'shake') {
+    shakeBowl(second === 'toggle' ? '' : second);
+  } else if (first === 'break') {
+    breakBowl();
+  } else if (first === 'empty') {
+    emptyBowl();
+  } else if (first === 'add') {
+    addBalls(second);
+  } else if (first === 'test') {
+    note('Test from the dock: Mix It Up reached the bowl');
+  } else {
+    note('bowlCommand did not understand: ' + words.join(' '));
+  }
 }
 
 // Bounces the pile. Optional parameter: strength, from 0.5 (a nudge) to 3 (chaos). 1.5 if not given.
@@ -2219,7 +2392,7 @@ function ChatMessageReceived(data) {
 // the same names (Follow, Subscription...). That code runs after this file, so once the page
 // has loaded, these names are pointed back at the bowl's own functions.
 const MIX_IT_UP_FUNCTIONS = {
-  addBalls, addFollower, addBits, emptyBowl, breakBowl, shakeBowl, setGambling,
+  addBalls, addFollower, addBits, emptyBowl, breakBowl, shakeBowl, setGambling, setLeaf, bowlCommand,
   Follow, Subscription, SubscriptionGifted, MassSubscriptionGifted, TwitchBits, ChatMessageReceived,
 };
 document.addEventListener('DOMContentLoaded', () => Object.assign(window, MIX_IT_UP_FUNCTIONS));
@@ -2257,9 +2430,11 @@ async function startOverlay() {
     realState.emptyToken = settings.emptyToken;
     realState.balls = 0;
     realState.gambling = null;
+    realState.leaf = null;
     lineUp(realState);
     note('This copy was made to empty the bowl, so it starts empty');
   }
+  expireSwitches();
   // A different live bowl chosen in the editor wins. Otherwise keep the bowl from last time.
   if (realState.liveSeen !== settings.liveBowlId || !settings.bowls.some((bowl) => bowl.id === realState.bowlId)) {
     realState.bowlId = settings.liveBowlId;
@@ -3208,12 +3383,82 @@ async function startEditor() {
 }
 
 // =====================================================================================
-// 10. START: EDITOR OR OVERLAY?
+// 9b. THE OBS DOCK
+// A small control panel for OBS (View, Docks, Custom Browser Docks). It can't reach the
+// overlay directly, because OBS keeps docks and sources apart. So each button asks Mix It Up's
+// Developer API to run the "!bowl" command with some words, and that command passes them to
+// bowlCommand() in the overlay. The command's ID comes after #dock= in the address, or from
+// the Setup box.
+// =====================================================================================
+const DOCK_STORAGE = 'twitchBowl.dock';
+
+function dockCommandId() {
+  const fromAddress = (location.hash.split('dock=')[1] || '').trim();
+  return fromAddress || byId('dock-command').value.trim();
+}
+
+async function say(words) {
+  const id = dockCommandId();
+  if (!id) {
+    byId('dock-status').textContent = 'Set the !bowl command ID under Setup first.';
+    byId('dock').querySelector('details').open = true;
+    return false;
+  }
+  byId('dock-status').textContent = 'Sending "' + words + '"…';
+  try {
+    const response = await fetch(MIX_IT_UP_API + '/' + encodeURIComponent(id), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // IgnoreRequirements: the dock is you, so a Mod-only command still runs.
+      body: JSON.stringify({ Arguments: words, IgnoreRequirements: true }),
+    });
+    byId('dock-status').textContent = response.ok
+      ? 'Sent "' + words + '" ✓'
+      : response.status === 404 ? "Mix It Up doesn't know that command ID." : 'Mix It Up answered ' + response.status + '.';
+    return response.ok;
+  } catch {
+    byId('dock-status').textContent = "Couldn't reach Mix It Up. Is it open, with the Developer API service connected?";
+    return false;
+  }
+}
+
+function startDock() {
+  document.body.classList.add('docking');
+  byId('dock').hidden = false;
+  byId('dock-command').value = (readStorage(DOCK_STORAGE) || {}).commandId || '';
+  byId('dock-command').addEventListener('change', () => {
+    writeStorage(DOCK_STORAGE, { commandId: byId('dock-command').value.trim() });
+  });
+  for (const button of document.querySelectorAll('[data-say]')) {
+    button.addEventListener('click', () => say(button.dataset.say));
+  }
+  // OBS docks can't show "Are you sure?" boxes, so Empty asks with a second click instead.
+  let armed = 0;
+  byId('dock-empty').addEventListener('click', () => {
+    if (Date.now() - armed < 3000) {
+      armed = 0;
+      byId('dock-empty').textContent = 'Empty';
+      say('empty');
+    } else {
+      armed = Date.now();
+      byId('dock-empty').textContent = 'Sure?';
+      setTimeout(() => (byId('dock-empty').textContent = 'Empty'), 3000);
+    }
+  });
+  byId('dock-test').addEventListener('click', async () => {
+    if (await say('test')) byId('dock-status').textContent = 'Connected to Mix It Up ✓';
+  });
+  byId('dock-status').textContent = dockCommandId() ? 'Ready' : 'Set the !bowl command ID under Setup.';
+}
+
+// =====================================================================================
+// 10. START: EDITOR, OVERLAY OR DOCK?
 // #edit or #overlay in the address decides. Otherwise: opened as a file in a normal browser
 // window means the editor; anything else (OBS, Mix It Up, a web address) means the overlay.
 // =====================================================================================
 function chooseMode() {
   const hash = location.hash.toLowerCase();
+  if (hash.startsWith('#dock')) return 'dock';
   if (hash.includes('overlay')) return 'overlay';
   if (hash.includes('edit')) return 'editor';
   let inFrame = true;
@@ -3228,7 +3473,8 @@ function chooseMode() {
 }
 
 const MODE = chooseMode();
-(MODE === 'editor' ? startEditor() : startOverlay()).catch((error) => {
+const starters = { editor: startEditor, overlay: startOverlay, dock: async () => startDock() };
+starters[MODE]().catch((error) => {
   note('Something went wrong while starting: ' + error.message);
   console.error(error);
 });

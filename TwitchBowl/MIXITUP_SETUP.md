@@ -1,6 +1,6 @@
 # Twitch Bowl: setting it up in Mix It Up and OBS
 
-*Version 4: pictures per event, leaf mode (balls drip from a leaf as water droplets), gambling for chosen events with a live on/off command, and gambling walls. Plus everything from versions 2 and 3: names, colours, shaking, sounds, bubbles, counter, pegs, grabbing balls and layered bowls. See "Extras" at the end.*
+*Version 5: one `!bowl` command and an OBS dock to switch arcade mode and the leaf live (also from channel point redeems, for a set time), and droplets that follow the real edge of any leaf picture. Plus everything from earlier versions. See "Extras" at the end.*
 
 The bowl is one file, `bowl.html`. Mix It Up shows it on stream and tells it when to add balls. Nothing logs into Twitch, and nothing needs installing.
 
@@ -154,6 +154,52 @@ If the Developer API isn't connected, the bowl still breaks normally. It just ca
 
 ---
 
+## Step 5. One `!bowl` command, an OBS dock, and redeems (optional)
+
+One Mix It Up command controls everything while you're live: arcade mode (gambling: pegs and walls), the leaf, shaking, breaking, emptying. You can type it in chat, press it from a dock inside OBS, or have a channel point redeem run it.
+
+### Make the `!bowl` command
+
+1. **Commands** → **New Command** → **Chat Command**. Name it `bowl`, trigger `!bowl`, permission **Mod**.
+2. **Add Action** → **Overlay** → **Run Widget Function** → **Widget** `Twitch Bowl`, **Function Name** `bowlCommand`.
+3. **Add Parameter**: **Name** `text`, **Value** `$allargs` (everything typed after `!bowl`).
+4. **Save**.
+
+Now in chat (you or a mod):
+
+| Type | What happens |
+| --- | --- |
+| `!bowl arcade on` / `!bowl arcade off` | Arcade mode (pegs and walls) on or off |
+| `!bowl arcade` | Switches it the other way |
+| `!bowl arcade on 300` or `!bowl arcade 300` | On for 300 seconds, then back to how it's set in the editor |
+| `!bowl leaf on` / `off` / `on 60` | The same for the leaf |
+| `!bowl shake` / `!bowl shake 3` | Shake the pile (strength 0.5 to 3) |
+| `!bowl break` / `!bowl empty` / `!bowl add 10` | Break the bowl, empty it, add 10 balls |
+
+`gamble` and `gambling` work as well as `arcade`. A switch stays as you set it, even after OBS restarts, until you switch it again, its time runs out, or you press *Empty the real bowl* in the editor.
+
+### Channel point redeems
+
+1. On Twitch, make the reward, for example *Arcade mode for 5 minutes*.
+2. In Mix It Up: **Commands** → **Twitch Channel Points** → **New Command**, and pick that reward.
+3. **Add Action** → **Overlay** → **Run Widget Function** → **Widget** `Twitch Bowl`, **Function Name** `bowlCommand`, **Add Parameter** `text` = `arcade on 300`.
+4. **Save**. Other ideas: `leaf on 600` (leaf for 10 minutes), `shake 3`.
+
+### The OBS dock
+
+A small panel inside OBS with buttons: arcade mode on, off or on for 5 minutes; the same for the leaf; Shake, Break, +10 balls and Empty (Empty asks for a second click). Each button runs your `!bowl` command through Mix It Up.
+
+1. In Mix It Up: **Services** → **Developer API** → **Connect**.
+2. Find the `!bowl` command's ID: with Mix It Up open, open `http://localhost:8911/api/v2/commands?pageSize=500` in your browser, find `"Name": "bowl"` and copy the `"ID"` just before it (it looks like `1a2b3c4d-...`).
+3. Open `bowl.html` in Chrome and copy the address from the address bar. It looks like `file:///C:/Users/you/Documents/TwitchBowl/bowl.html`. Add `#dock=` and the ID to the end:
+   `file:///C:/Users/you/Documents/TwitchBowl/bowl.html#dock=1a2b3c4d-...`
+4. In OBS: **Docks** → **Custom Browser Docks…** (in older OBS: **View** → **Docks** → **Custom Browser Docks…**). Dock Name `Bowl`, URL: the address from step 3. **Apply**.
+5. Drag the dock where you like. Press **Setup** → **Test the connection** to check it reaches Mix It Up.
+
+You can also leave `=` and the ID off the address, and paste the ID into the dock's **Setup** box instead.
+
+The dock can't see the overlay, so it doesn't show whether things are on: OBS keeps docks and sources apart, and everything goes through Mix It Up. That's why it has separate **On** and **Off** buttons rather than switches.
+
 ## Changing the bowl later
 
 Your ball count and follower list are kept by the overlay (in OBS's browser storage), not in the widget. Changing the widget doesn't reset them.
@@ -200,7 +246,8 @@ All of these are in the Bowl Editor, and work with both setups:
 | Grab balls | Click a ball and drag it, or throw it out of the bowl. A ball that leaves the stage comes off the count | *Let me grab balls with the mouse*. On stream: right-click the source in OBS → **Interact** |
 | Ball pictures | Several pictures; each ball uses one | *Add ball pictures* (choose several at once); click one to remove it |
 | Pictures per event | Subs, bits, follows and first chats can each have their own ball pictures (say, a star for subs, gems for bits). Others use the shared pictures, coloured by event | *Ball pictures* → *Pictures for* |
-| Leaf mode | A leaf spans the drop area; each ball forms on it as a water droplet (with the ball inside), slides down, drips off the edge and splashes when it lands. Several droplets can be on the leaf at once | *Leaf mode* under Fun, *Change leaf*. The leaf grows with *Drop width*. *Move picture* → *Move only the leaf* to nudge it |
+| Arcade mode live | Arcade (gambling) mode and the leaf can be switched from chat, the OBS dock or a channel point redeem, for a set time if you like | Step 5 |
+| Leaf mode | A leaf spans the drop area; each ball forms on it as a water droplet (with the ball inside), slides down, drips off the edge and splashes when it lands. Several droplets can be on the leaf at once | *Leaf mode* under Fun, *Change leaf*. The leaf grows with *Drop width*. *Move picture* → *Move only the leaf* to nudge it. Any leaf picture works: the bowl measures where its edge really is, and droplets slide to it |
 | Gamble for some events | Only the ticked kinds bounce off pegs and walls; the rest fall straight into the bowl | The tick boxes under *Gambling mode*. Live: the `!gamble` command (Step 3) |
 | Gambling walls | Straight walls you draw (side rails, funnels) that gambling balls bounce off, to keep misses fair | *Draw walls* tool under Bowl shape; right-click a wall to remove it; *Clear walls* |
 | Mirror walls | Every wall gets a flipped copy across the very middle of the stage (shown as a dashed line with a marker in the editor), so both sides are equally fair | *Mirror walls across the middle* under Gambling mode. Draw on one side only |
@@ -208,7 +255,7 @@ All of these are in the Bowl Editor, and work with both setups:
 
 **Since version 3, the count is always the balls you can see.** A ball that leaves the stage before its bowl breaks is gone for good: it missed (gambling mode), spilled, was shaken out or was dragged out.
 
-Coming from version 1, 2 or 3? Your ball count and followers carry over.
+Coming from version 1, 2, 3 or 4? Your ball count and followers carry over.
 
 **Art pack:** `Twitch Bowl Art.zip` (separate from this folder) has ready-made balls, layered bowls and leaves. Its README says which file goes where. Just paste or import the new copy as in "Changing the bowl later".
 
