@@ -114,6 +114,10 @@ starcie i końcu.
 Skróty można zmienić w pliku `%APPDATA%\Makro\ustawienia.json` (tworzy się po pierwszym
 uruchomieniu; dozwolone F1–F12).
 
+Skróty działają na dwa sposoby naraz. Pierwszy to nasłuch klawiatury, który „zjada” klawisz,
+więc ten nie trafia do gry. Drugi to skrót zarejestrowany w Windows, na wypadek gdyby nasłuch
+nie zobaczył naciśnięcia, np. nad oknem gry uruchomionej jako administrator.
+
 ## Kontroler (pad)
 
 - **Nagrywanie** działa z padami zgodnymi z Xbox (XInput): Xbox 360, Xbox One / Series i wiele innych.
@@ -140,8 +144,9 @@ uruchomieniu; dozwolone F1–F12).
 
 | Problem | Rozwiązanie |
 |---|---|
-| Gra nie reaguje na makro | Jeśli gra lub jej launcher działa jako administrator, uruchom Makro też jako administrator (program sam podpowie, gdy Windows zablokuje naciśnięcia). |
-| Skróty F8/F9/F10 nie działają w grze | To samo co wyżej: uruchom jako administrator. |
+| Gra nie reaguje na makro albo nagranie jest puste | Gra (lub jej launcher, np. z EasyAntiCheat) działa jako administrator. Windows nie pozwala wtedy zwykłym programom nagrywać ani naciskać klawiszy w jej oknie. Makro to wykrywa i pokazuje żółty pasek z przyciskiem **„Uruchom ponownie jako administrator”**. Żeby robić tak zawsze, zaznacz w ramce „Nagrywanie” opcję **„Uruchamiaj jako administrator”**. |
+| Skróty F8/F9/F10 nie działają w grze | Skróty działają na dwa sposoby naraz, więc powinny działać także nad oknem administratora. Jeśli nie, uruchom Makro jako administrator (jak wyżej) albo sprawdź, czy klawisze F nie wymagają **Fn** (laptopy). |
+| Pojawiło się okno „Makro – błąd” | Zrób zrzut ekranu i wyślij go temu, kto pomaga Ci z programem. Szczegóły zapisują się też w pliku `%APPDATA%\Makro\makro.log`. |
 | „System Windows ochronił ten komputer” przy instalatorze | Kliknij „Więcej informacji” → „Uruchom mimo to”. Instalator nie ma płatnego podpisu cyfrowego. |
 | Skrót „Makro” nic nie robi | Brakuje Pythona: zainstaluj go z python.org, potem uruchom instalator Makro jeszcze raz (poprawi skróty). |
 | Odtwarzanie kroków pada nie działa | Uruchom instalator ponownie i zaznacz „Sterownik wirtualnego pada” (wersja ZIP: `instaluj.bat`). Zaakceptuj instalację ViGEmBus i zrestartuj komputer. |

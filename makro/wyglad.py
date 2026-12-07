@@ -120,6 +120,13 @@ def zastosuj(root: tk.Tk, motyw: str, cz: Czcionki) -> dict:
     przycisk("Stop.TButton", p["przycisk"], p["przycisk_hover"], p["przycisk_wcisn"], p["tekst"],
              p["ramka"], cz.duza, (16, 8))
 
+    # ---- pasek ostrzeżenia (np. gra uruchomiona jako administrator)
+    st.configure("Baner.TFrame", background=p["aktywny"])
+    st.configure("Baner.TLabel", background=p["aktywny"], foreground=p["aktywny_tekst"])
+    przycisk("Baner.TButton", p["aktywny"], p["przycisk_hover"], p["przycisk_wcisn"], p["aktywny_tekst"],
+             p["aktywny"], padding=(8, 2))
+    st.configure("Baner.TButton", width=-1)
+
     # ---- pola wyboru
     for styl, tlo in (("TCheckbutton", p["tlo"]), ("TRadiobutton", p["tlo"])):
         st.configure(styl, background=tlo, foreground=p["tekst"], indicatorbackground=p["pole"],

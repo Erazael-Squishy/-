@@ -6,3 +6,5 @@ makro_blad.txt
 build/
 dist/
 *.spec
+makro.log
+makro.log.*

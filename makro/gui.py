@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
+import logging.handlers
 import math
 import os
 import queue
@@ -14,7 +16,7 @@ import traceback
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from . import model, wyglad
+from . import __version__, model, wyglad
 from .model import Makro, nowy_krok, normalizuj_krok, opisz_krok
 from .silnik import Odtwarzacz, Przerwano, Rejestrator
 
@@ -45,6 +47,24 @@ if sys.platform == "win32":
 else:
     KATALOG_MAKR = os.path.join(KATALOG, "makra")
     PLIK_USTAWIEN = os.path.join(KATALOG, "ustawienia.json")
+PLIK_DZIENNIKA = os.path.join(os.path.dirname(PLIK_USTAWIEN), "makro.log")
+
+log = logging.getLogger("makro")
+
+
+def wlacz_dziennik():
+    """Zapisuje przebieg pracy i błędy do pliku makro.log (obok ustawień, maks. ~0,5 MB)."""
+    if log.handlers:
+        return
+    try:
+        os.makedirs(os.path.dirname(PLIK_DZIENNIKA), exist_ok=True)
+        h = logging.handlers.RotatingFileHandler(PLIK_DZIENNIKA, maxBytes=256_000, backupCount=1,
+                                                 encoding="utf-8")
+    except OSError:
+        return
+    h.setFormatter(logging.Formatter("%(asctime)s [%(threadName)s] %(levelname)s %(message)s"))
+    log.addHandler(h)
+    log.setLevel(logging.INFO)
 
 DOMYSLNE = {
     "skrot_nagrywanie": "F8",
@@ -58,7 +78,11 @@ DOMYSLNE = {
     "zawsze_na_wierzchu": False,
     "ostatni_plik": "",
     "motyw": "ciemny",
+    "jako_administrator": False,
 }
+
+# dopisywany przy ponownym uruchomieniu jako administrator (chroni przed pętlą uruchomień)
+ARG_ADMIN = "--jako-administrator"
 
 RUCH_MYSZY = [
     ("brak", "nie nagrywaj"),
@@ -521,7 +545,13 @@ class Aplikacja:
         self.przechwytywanie = False
         self._przechwyc_cb = None
         self._przechwyc_okno = None
-        self._wcisniete_skroty: set[int] = set()
+        self._wcisniete_skroty: dict[int, float] = {}   # vk -> czas ostatniego "wciśnięcia"
+        self._ostatni_skrot: dict[str, float] = {}
+        self._wlasny_skrot: dict[int, float] = {}
+        self._admin = self.system.jestem_administratorem() if self.system.dziala else False
+        self._baner_odrzucony = False
+        self._pokazane_bledy: set[str] = set()
+        self._licznik_petli = 0
         self._aktywny_wiersz = None
         self._ostatnie_odliczanie = None
         self._nagr_klawiatura = True
@@ -537,13 +567,17 @@ class Aplikacja:
             model.VK_F[self.ust["skrot_pauza"]]: "pauza",
         }
 
+        root.report_callback_exception = lambda typ, wartosc, tb: self._pokaz_blad(
+            "".join(traceback.format_exception(typ, wartosc, tb)))
+        log.info("Start: Makro %s, Python %s, administrator: %s", __version__,
+                 sys.version.split()[0], self._admin)
         self._buduj()
         self._wczytaj_ustawienia_odtwarzania()
         self._odswiez_liste()
         self._ustaw_stan("gotowy")
 
         try:
-            self.system.start(self._zdarzenie_wejscia)
+            self.system.start(self._zdarzenie_wejscia, tuple(self.skroty))
         except Exception as e:
             messagebox.showerror("Błąd", f"Nie udało się włączyć nasłuchu klawiatury:\n{e}\n\n"
                                          "Skróty klawiszowe i nagrywanie nie będą działać.")
@@ -553,7 +587,7 @@ class Aplikacja:
             self._otworz_plik(ostatni, cicho=True)
 
         self.root.protocol("WM_DELETE_WINDOW", self.zamknij)
-        self.root.after(30, self._petla)
+        self._petla_id = self.root.after(30, self._petla)
 
     # ================================================================== budowa okna
     def _buduj(self):
@@ -583,7 +617,22 @@ class Aplikacja:
         ttk.Button(nag, text="Pomoc", style="Panel.TButton", command=self.pomoc).pack(side="right")
         self.b_motyw = ttk.Button(nag, style="Panel.TButton", command=self.przelacz_motyw)
         self.b_motyw.pack(side="right", padx=(0, 4))
-        ttk.Separator(r).pack(fill="x")
+        self._sep_naglowka = ttk.Separator(r)
+        self._sep_naglowka.pack(fill="x")
+
+        # ---- pasek ostrzeżenia (pokazywany, gdy okno gry działa jako administrator)
+        self.f_baner = ttk.Frame(r, style="Baner.TFrame", padding=(16, 8, 10, 8))
+        self.v_baner = tk.StringVar()
+        ttk.Button(self.f_baner, text="✕", style="Baner.TButton",
+                   command=self._ukryj_baner).pack(side="right")
+        ttk.Button(self.f_baner, text="Uruchom ponownie jako administrator", style="Akcent.TButton",
+                   command=self.uruchom_ponownie_jako_admin).pack(side="right", padx=(12, 4))
+        napis = ttk.Label(self.f_baner, textvariable=self.v_baner, style="Baner.TLabel", justify="left")
+        napis.pack(side="left", fill="x", expand=True)
+        # tekst zawija się do dostępnej szerokości (okno może być węższe lub szersze)
+        napis.bind("<Configure>", lambda e: abs(int(napis.cget("wraplength") or 0) - e.width) > 4
+                   and napis.configure(wraplength=max(200, e.width)))
+        self._baner_widoczny = False
 
         # ---- główne akcje
         akcje = ttk.Frame(r, padding=(16, 14, 16, 6))
@@ -623,9 +672,15 @@ class Aplikacja:
                           state="readonly", width=32)
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self._zapisz_opcje())
+        prawa = ttk.Frame(ramka)
+        prawa.pack(side="right")
         self.v_top = tk.BooleanVar(value=bool(self.ust["zawsze_na_wierzchu"]))
-        ttk.Checkbutton(ramka, text="Okno zawsze na wierzchu", variable=self.v_top,
-                        command=self._zmiana_top).pack(side="right")
+        ttk.Checkbutton(prawa, text="Okno zawsze na wierzchu", variable=self.v_top,
+                        command=self._zmiana_top).pack(anchor="w")
+        self.v_admin = tk.BooleanVar(value=bool(self.ust["jako_administrator"]))
+        if self.system.dziala:
+            ttk.Checkbutton(prawa, text="Uruchamiaj jako administrator", variable=self.v_admin,
+                            command=self._zmiana_admin).pack(anchor="w")
 
         # ---- pasek stanu (pakowany przed listą, żeby nie znikał przy małym oknie)
         stan = ttk.Frame(r, style="Panel.TFrame", padding=(14, 8))
@@ -729,24 +784,49 @@ class Aplikacja:
 
     # ================================================================== zdarzenia z wątków nasłuchu
     def _zdarzenie_wejscia(self, z) -> bool:
-        """Wywoływane z wątku haka – NIE wolno tu dotykać okna (tylko kolejka)."""
+        """Wywoływane z wątków nasłuchu – NIE wolno tu dotykać okna (tylko kolejka)."""
+        try:
+            return self._obsluz_wejscie(z)
+        except Exception:
+            self.kolejka.put(("blad", traceback.format_exc()))
+            return False
+
+    def _obsluz_wejscie(self, z) -> bool:
         r = z[0]
+        if r == "s":
+            # Skrót zgłoszony przez Windows: hak nie widział tego naciśnięcia (np. okno gry
+            # działa jako administrator albo Windows zdjął hak).
+            vk = z[1]
+            akcja = self.skroty.get(vk)
+            if akcja and time.monotonic() - self._wlasny_skrot.get(vk, -9.0) > 0.5:
+                self._zglos_skrot(akcja, "Windows")
+                self.kolejka.put(("sprawdz_admin",))
+            return False
         if r == "k":
-            _, scan, ext, vk, wcisniety, wstrzykniety = z
-            if self.przechwytywanie and not wstrzykniety:
+            _, scan, ext, vk, wcisniety, wlasne = z
+            if self.przechwytywanie and not wlasne:
                 if wcisniety:
                     self.przechwytywanie = False
                     self.kolejka.put(("przechwycono", scan, ext, vk))
                 return True
             akcja = self.skroty.get(vk)
             if akcja:
-                if wstrzykniety:
-                    return False   # skrótów nie nagrywamy; symulowane naciśnięcie idzie do gry
-                if wcisniety and vk not in self._wcisniete_skroty:
-                    self._wcisniete_skroty.add(vk)
-                    self.kolejka.put(("skrot", akcja))
-                elif not wcisniety:
-                    self._wcisniete_skroty.discard(vk)
+                if wlasne:
+                    # Klawisz naciśnięty przez samo makro: trafia do gry, nie jest skrótem.
+                    if wcisniety:
+                        self._wlasny_skrot[vk] = time.monotonic()
+                    return False
+                teraz = time.monotonic()
+                if wcisniety:
+                    # Autopowtarzanie trzymanego klawisza przychodzi co najwyżej co ~1 s.
+                    # Limit czasu chroni przed "zawieszeniem" skrótu, gdy puszczenie
+                    # klawisza umknęło hakowi (np. puszczony w oknie administratora).
+                    poprzednie = self._wcisniete_skroty.get(vk)
+                    self._wcisniete_skroty[vk] = teraz
+                    if poprzednie is None or teraz - poprzednie > 1.5:
+                        self._zglos_skrot(akcja, "hak")
+                else:
+                    self._wcisniete_skroty.pop(vk, None)
                 return True
             if (self.rejestrator.aktywny and self._nagr_klawiatura
                     and not self.system.wlasne_okno_aktywne()):
@@ -763,6 +843,16 @@ class Aplikacja:
         elif r == "p":
             self.rejestrator.dodaj(z)
         return False
+
+    def _zglos_skrot(self, akcja, zrodlo):
+        """Z wątku haka. Ten sam skrót zgłoszony dwa razy tuż po sobie (przez hak i przez
+        Windows) liczy się raz."""
+        teraz = time.monotonic()
+        if teraz - self._ostatni_skrot.get(akcja, -9.0) < 0.3:
+            return
+        self._ostatni_skrot[akcja] = teraz
+        log.info("Skrót: %s (zgłosił: %s)", akcja, zrodlo)
+        self.kolejka.put(("skrot", akcja))
 
     def przechwyc_klawisz(self, callback, okno):
         self._przechwyc_cb = callback
@@ -808,12 +898,15 @@ class Aplikacja:
         except queue.Empty:
             pass
         except Exception:
-            traceback.print_exc()
+            self._pokaz_blad(traceback.format_exc())
+        self._licznik_petli += 1
+        if self._licznik_petli % 17 == 0 and self.stan != "gotowy":   # ~co pół sekundy
+            self._sprawdz_okno_administratora()
         if self.stan == "nagrywanie":
             t = time.perf_counter() - self._t_nagrywania
             self.v_status.set(f"Nagrywam… {t:.0f} s, zdarzeń: {self.rejestrator.liczba()}.   "
                               f"Naciśnij {self.ust['skrot_nagrywanie']}, aby zakończyć.")
-        self.root.after(30, self._petla)
+        self._petla_id = self.root.after(30, self._petla)
 
     def _obsluz(self, m):
         rodzaj = m[0]
@@ -830,6 +923,10 @@ class Aplikacja:
                     self.odtwarzanie_start(z_gry=True)
             elif akcja == "pauza":
                 self.pauza()
+        elif rodzaj == "blad":
+            self._pokaz_blad(m[1])
+        elif rodzaj == "sprawdz_admin":
+            self._sprawdz_okno_administratora()
         elif rodzaj == "przechwycono":
             cb = self._przechwyc_cb
             self.anuluj_przechwytywanie()
@@ -883,10 +980,19 @@ class Aplikacja:
             self.v_status.set("Nie wykryto pada Xbox – jeśli go podłączysz, nagrywanie go wychwyci.")
 
     def nagrywanie_stop(self, przytnij: bool):
-        self.system.nagrywanie_stop()
-        krok = self.rejestrator.stop(przytnij_koniec=przytnij)
-        self._ustaw_stan("gotowy")
-        self._dzwiek("stop")
+        krok = None
+        try:
+            try:
+                self.system.nagrywanie_stop()
+            except Exception:
+                self._pokaz_blad(traceback.format_exc())
+            krok = self.rejestrator.stop(przytnij_koniec=przytnij)
+        finally:
+            # cokolwiek by się stało – nagrywanie ma się zakończyć
+            self.rejestrator.aktywny = False
+            self._ustaw_stan("gotowy")
+            self._dzwiek("stop")
+        log.info("Koniec nagrywania: %d zdarzeń", len(krok["zdarzenia"]))
         if not krok["zdarzenia"]:
             self.v_status.set("Nic nie nagrano.")
             return
@@ -1028,11 +1134,71 @@ class Aplikacja:
 
     def _tytul(self):
         nazwa = os.path.basename(self.plik) if self.plik else "nowe makro"
-        self.root.title(f"{self._przedrostek}Makro – {nazwa}{' *' if self.zmiany else ''}")
+        admin = "  (administrator)" if self._admin else ""
+        self.root.title(f"{self._przedrostek}Makro – {nazwa}{' *' if self.zmiany else ''}{admin}")
 
     def _dzwiek(self, rodzaj):
         if self.ust["dzwieki"]:
             self.system.dzwiek(rodzaj)
+
+    def _pokaz_blad(self, tekst: str):
+        """Błąd zapisujemy w dzienniku i pokazujemy (każdy rodzaj raz) – bez konsoli
+        (plik .pyw) inaczej zniknąłby bez śladu."""
+        log.error("Błąd:\n%s", tekst)
+        linie = tekst.strip().splitlines()
+        klucz = linie[-1] if linie else tekst
+        if klucz in self._pokazane_bledy:
+            return
+        self._pokazane_bledy.add(klucz)
+        try:
+            messagebox.showerror("Makro – błąd",
+                                 "Coś poszło nie tak. Zrób zrzut ekranu tego okna – pomoże znaleźć "
+                                 f"przyczynę.\n\n{tekst[-1800:]}\nDziennik: {PLIK_DZIENNIKA}")
+        except tk.TclError:
+            pass
+
+    # ================================================================== uprawnienia administratora
+    def _sprawdz_okno_administratora(self):
+        """Gdy gra działa jako administrator, a Makro nie, Windows blokuje nagrywanie
+        i symulowanie klawiszy w jej oknie. Wtedy pokazujemy pasek z podpowiedzią."""
+        if self._admin or self._baner_odrzucony or self._baner_widoczny or not self.system.dziala:
+            return
+        tytul = self.system.okno_administratora()
+        if not tytul:
+            return
+        log.warning("Okno administratora na wierzchu: %s", tytul)
+        self.v_baner.set(f"⚠  Okno „{tytul}” działa jako administrator, więc Windows nie pozwala "
+                         "Makro nagrywać ani naciskać w nim klawiszy. Uruchom Makro jako "
+                         "administrator.")
+        self.f_baner.pack(fill="x", after=self._sep_naglowka)
+        self._baner_widoczny = True
+        self._dzwiek("blad")
+
+    def _ukryj_baner(self):
+        self._baner_odrzucony = True
+        self._baner_widoczny = False
+        self.f_baner.pack_forget()
+
+    def _zmiana_admin(self):
+        self.ust["jako_administrator"] = self.v_admin.get()
+        zapisz_ustawienia(self.ust)
+        if self.v_admin.get() and not self._admin:
+            if messagebox.askyesno("Administrator",
+                                   "Makro będzie się uruchamiać jako administrator – Windows za każdym "
+                                   "razem zapyta o zgodę.\n\nUruchomić je ponownie jako administrator teraz?"):
+                self.uruchom_ponownie_jako_admin()
+        elif not self.v_admin.get() and self._admin:
+            self.v_status.set("Następnym razem Makro uruchomi się bez uprawnień administratora.")
+
+    def uruchom_ponownie_jako_admin(self):
+        if self._zajety() or not self._czy_porzucic_zmiany():
+            return
+        self._zapisz_opcje()
+        if not self.system.uruchom_jako_administrator():
+            messagebox.showinfo("Administrator", "Nie udało się uruchomić Makro jako administrator "
+                                                 "(może w oknie Windows kliknięto „Nie”).")
+            return
+        self._zakoncz()   # nowa kopia programu już startuje
 
     def _zmiana_top(self):
         self.ust["zawsze_na_wierzchu"] = self.v_top.get()
@@ -1286,6 +1452,13 @@ class Aplikacja:
         if not self._czy_porzucic_zmiany():
             return
         self._zapisz_opcje()
+        self._zakoncz()
+
+    def _zakoncz(self):
+        try:
+            self.root.after_cancel(self._petla_id)
+        except (AttributeError, tk.TclError):
+            pass
         try:
             self.system.zamknij()
         finally:
@@ -1301,9 +1474,15 @@ def utworz_system():
 
 
 def main():
+    wlacz_dziennik()
     system = utworz_system()   # w Windows przed utworzeniem okna (ustawia skalowanie DPI)
-    root = tk.Tk()
     try:
+        if (system.dziala and ARG_ADMIN not in sys.argv
+                and wczytaj_ustawienia().get("jako_administrator")
+                and not system.jestem_administratorem()
+                and system.uruchom_jako_administrator()):
+            return   # kopia z uprawnieniami administratora już startuje
+        root = tk.Tk()
         Aplikacja(root, system)
         root.mainloop()
     finally:

@@ -48,7 +48,7 @@ class SystemAtrapa:
     def __init__(self):
         self.wyjscie = WyjscieAtrapa()
 
-    def start(self, na_zdarzenie):
+    def start(self, na_zdarzenie, skroty=()):
         pass
 
     def nagrywanie_start(self, na_zdarzenie, przyciski_myszy, ruch, pad):
@@ -71,3 +71,12 @@ class SystemAtrapa:
 
     def ciemny_pasek(self, okno, ciemny):
         pass
+
+    def jestem_administratorem(self):
+        return False
+
+    def okno_administratora(self):
+        return None
+
+    def uruchom_jako_administrator(self):
+        return False

@@ -8,17 +8,23 @@ nie trzeba nic doinstalowywać.
 from __future__ import annotations
 
 import ctypes
+import logging
 import math
 import os
+import subprocess
+import sys
 import threading
 import time
-import traceback
 from ctypes import wintypes
 
 from . import model
 
+log = logging.getLogger("makro")
+
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 winmm = ctypes.WinDLL("winmm")
 
 ULONG_PTR = ctypes.c_size_t
@@ -44,6 +50,9 @@ MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_ABSOLUTE = 0x4000, 0x8000
 
 WH_KEYBOARD_LL, WH_MOUSE_LL, HC_ACTION = 13, 14, 0
 WM_QUIT = 0x0012
+WM_TIMER = 0x0113
+WM_HOTKEY = 0x0312
+MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_NOREPEAT = 0x0001, 0x0002, 0x0004, 0x4000
 WM_INPUT = 0x00FF
 WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP = 0x0100, 0x0101, 0x0104, 0x0105
 WM_MOUSEMOVE = 0x0200
@@ -60,15 +69,38 @@ HWND_MESSAGE = -3
 RIDEV_REMOVE, RIDEV_INPUTSINK = 0x00000001, 0x00000100
 RID_INPUT = 0x10000003
 RIM_TYPEMOUSE = 0
+RI_MOUSE_WHEEL, RI_MOUSE_HWHEEL = 0x0400, 0x0800
 MOUSE_MOVE_ABSOLUTE = 0x01
 SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
 VK_PAUSE = 0x13
+TOKEN_QUERY, TOKEN_ELEVATION = 0x0008, 20
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+ERROR_ACCESS_DENIED = 5
+ABOVE_NORMAL_PRIORITY_CLASS = 0x8000
+THREAD_PRIORITY_HIGHEST = 2
+
+# Znacznik w polu dwExtraInfo naszych symulowanych zdarzeń: odróżnia je od prawdziwych
+# naciśnięć i od zdarzeń symulowanych przez inne programy (np. sterowniki klawiatur).
+ZNACZNIK = 0x4D414B52   # "MAKR"
+# Co ile ms zakładać haki od nowa. Windows po cichu zdejmuje hak, który choć raz odpowie
+# za wolno (np. gdy gra mocno obciąża procesor) – bez tego skróty przestałyby działać.
+ODNAWIANIE_HAKA_MS = 3000
+# dopisywany przy ponownym uruchomieniu jako administrator (chroni przed pętlą uruchomień)
+ARG_ADMIN = "--jako-administrator"
 
 _PRZYCISKI_MSG = {
     WM_LBUTTONDOWN: ("lewy", True), WM_LBUTTONUP: ("lewy", False),
     WM_RBUTTONDOWN: ("prawy", True), WM_RBUTTONUP: ("prawy", False),
     WM_MBUTTONDOWN: ("srodkowy", True), WM_MBUTTONUP: ("srodkowy", False),
 }
+# Raw Input: bit w usButtonFlags -> (przycisk, wciśnięty)
+_PRZYCISKI_RAW = [
+    (0x0001, "lewy", True), (0x0002, "lewy", False),
+    (0x0004, "prawy", True), (0x0008, "prawy", False),
+    (0x0010, "srodkowy", True), (0x0020, "srodkowy", False),
+    (0x0040, "x1", True), (0x0080, "x1", False),
+    (0x0100, "x2", True), (0x0200, "x2", False),
+]
 _PRZYCISKI_SENDINPUT = {
     "lewy": (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
     "prawy": (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
@@ -184,6 +216,7 @@ GetWindowThreadProcessId = _f(user32.GetWindowThreadProcessId, wintypes.DWORD, w
 GetKeyNameTextW = _f(user32.GetKeyNameTextW, ctypes.c_int, wintypes.LONG, wintypes.LPWSTR,
                      ctypes.c_int)
 GetSystemMetrics = _f(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
+GetCursorPos = _f(user32.GetCursorPos, wintypes.BOOL, P(wintypes.POINT))
 CreateWindowExW = _f(user32.CreateWindowExW, wintypes.HWND, wintypes.DWORD, wintypes.LPCWSTR,
                      wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int, ctypes.c_int, ctypes.c_int,
                      ctypes.c_int, wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE,
@@ -193,6 +226,24 @@ RegisterRawInputDevices = _f(user32.RegisterRawInputDevices, wintypes.BOOL, P(RA
                              wintypes.UINT, wintypes.UINT)
 GetRawInputData = _f(user32.GetRawInputData, wintypes.UINT, wintypes.HANDLE, wintypes.UINT,
                      wintypes.LPVOID, P(wintypes.UINT), wintypes.UINT)
+RegisterHotKey = _f(user32.RegisterHotKey, wintypes.BOOL, wintypes.HWND, ctypes.c_int,
+                    wintypes.UINT, wintypes.UINT)
+UnregisterHotKey = _f(user32.UnregisterHotKey, wintypes.BOOL, wintypes.HWND, ctypes.c_int)
+SetTimer = _f(user32.SetTimer, ULONG_PTR, wintypes.HWND, ULONG_PTR, wintypes.UINT, wintypes.LPVOID)
+KillTimer = _f(user32.KillTimer, wintypes.BOOL, wintypes.HWND, ULONG_PTR)
+GetWindowTextW = _f(user32.GetWindowTextW, ctypes.c_int, wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+GetCurrentProcess = _f(kernel32.GetCurrentProcess, wintypes.HANDLE)
+GetCurrentThread = _f(kernel32.GetCurrentThread, wintypes.HANDLE)
+OpenProcess = _f(kernel32.OpenProcess, wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+CloseHandle = _f(kernel32.CloseHandle, wintypes.BOOL, wintypes.HANDLE)
+SetPriorityClass = _f(kernel32.SetPriorityClass, wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD)
+SetThreadPriority = _f(kernel32.SetThreadPriority, wintypes.BOOL, wintypes.HANDLE, ctypes.c_int)
+OpenProcessToken = _f(advapi32.OpenProcessToken, wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD,
+                      P(wintypes.HANDLE))
+GetTokenInformation = _f(advapi32.GetTokenInformation, wintypes.BOOL, wintypes.HANDLE, ctypes.c_int,
+                         wintypes.LPVOID, wintypes.DWORD, P(wintypes.DWORD))
+ShellExecuteW = _f(shell32.ShellExecuteW, wintypes.HINSTANCE, wintypes.HWND, wintypes.LPCWSTR,
+                   wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int)
 
 
 # ------------------------------------------------------------------ drobiazgi
@@ -224,6 +275,79 @@ def ustaw_id_aplikacji():
         f("Makro.NagrywanieMakr")
     except (AttributeError, OSError):
         pass
+
+
+def podnies_priorytet():
+    """Nieco wyższy priorytet: haki odpowiadają szybko, nawet gdy gra mocno obciąża procesor."""
+    try:
+        SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS)
+    except (AttributeError, OSError):
+        pass
+
+
+def _podwyzszony(proces) -> bool | None:
+    """Czy proces działa jako administrator (None = nie wiadomo)."""
+    token = wintypes.HANDLE()
+    if not OpenProcessToken(proces, TOKEN_QUERY, ctypes.byref(token)):
+        # do procesu administratora zwykły program zwykle nie ma takiego dostępu
+        return True if ctypes.get_last_error() == ERROR_ACCESS_DENIED else None
+    try:
+        wynik, n = wintypes.DWORD(), wintypes.DWORD()
+        if GetTokenInformation(token, TOKEN_ELEVATION, ctypes.byref(wynik), ctypes.sizeof(wynik),
+                               ctypes.byref(n)):
+            return bool(wynik.value)
+        return None
+    finally:
+        CloseHandle(token)
+
+
+def jestem_administratorem() -> bool:
+    return bool(_podwyzszony(GetCurrentProcess()))
+
+
+def okno_administratora() -> str | None:
+    """Tytuł okna na wierzchu, jeśli należy do innego programu działającego jako administrator.
+
+    Windows nie pozwala zwykłemu programowi podsłuchiwać ani sterować takim oknem:
+    nagrywanie go nie widzi, a symulowane naciśnięcia do niego nie docierają."""
+    hwnd = GetForegroundWindow()
+    if not hwnd:
+        return None
+    pid = wintypes.DWORD()
+    GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value or pid.value == os.getpid():
+        return None
+    proces = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    if not proces:
+        return None
+    try:
+        if not _podwyzszony(proces):
+            return None
+    finally:
+        CloseHandle(proces)
+    bufor = ctypes.create_unicode_buffer(256)
+    GetWindowTextW(hwnd, bufor, 256)
+    return bufor.value.strip() or "bez nazwy"
+
+
+def uruchom_jako_administrator() -> bool:
+    """Uruchamia program ponownie jako administrator (Windows zapyta o zgodę).
+
+    Zwraca True, jeśli nowa kopia wystartowała – wtedy bieżąca powinna się zamknąć."""
+    if getattr(sys, "frozen", False):   # plik .exe z PyInstallera
+        program, parametry, katalog = sys.executable, ARG_ADMIN, os.path.dirname(sys.executable)
+    else:
+        program = sys.executable
+        okienkowy = os.path.join(os.path.dirname(program), "pythonw.exe")
+        if os.path.basename(program).lower() == "python.exe" and os.path.isfile(okienkowy):
+            program = okienkowy   # bez czarnego okna konsoli
+        skrypt = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
+        if os.path.basename(skrypt) == "__main__.py":   # uruchomione jako: python -m makro
+            parametry, katalog = f"-m makro {ARG_ADMIN}", os.path.dirname(os.path.dirname(skrypt))
+        else:
+            parametry, katalog = subprocess.list2cmdline([skrypt, ARG_ADMIN]), os.path.dirname(skrypt)
+    wynik = ShellExecuteW(None, "runas", program, parametry, katalog, 1)
+    return (wynik or 0) > 32
 
 
 def nazwa_klawisza_systemowa(scan: int, ext: bool) -> str | None:
@@ -299,6 +423,7 @@ class WyjscieWindows:
         if not wcisniety:
             flagi |= KEYEVENTF_KEYUP
         we.ki.dwFlags = flagi
+        we.ki.dwExtraInfo = ZNACZNIK
         self._wyslij(we)
 
     def _mysz(self, flagi, dane=0, dx=0, dy=0):
@@ -307,6 +432,7 @@ class WyjscieWindows:
         we.mi.dx, we.mi.dy = dx, dy
         we.mi.mouseData = dane & 0xFFFFFFFF
         we.mi.dwFlags = flagi
+        we.mi.dwExtraInfo = ZNACZNIK
         self._wyslij(we)
 
     def mysz_przycisk(self, przycisk, wcisniety):
@@ -364,13 +490,22 @@ class WyjscieWindows:
 
 # ------------------------------------------------------------------ nasłuch
 class _WatekKomunikatow(threading.Thread):
-    """Wątek z pętlą komunikatów Windows – wymagany przez haki i Raw Input."""
+    """Wątek z pętlą komunikatów Windows – wymagany przez haki, skróty i Raw Input.
+
+    Gdy `typ_haka` jest ustawiony, wątek zakłada globalny hak i co kilka sekund zakłada go od
+    nowa: Windows po cichu zdejmuje hak, który choć raz odpowie za wolno."""
+
+    typ_haka = None
 
     def __init__(self, nazwa):
         super().__init__(name=nazwa, daemon=True)
         self.tid = None
         self.gotowy = threading.Event()
         self.blad = None
+        self._proc = HOOKPROC(self._obsluga)   # referencja musi żyć tak długo jak hak
+        self._hak = None
+        self._zegar = None
+        self.odnowienia = 0
 
     def ustaw(self):
         pass
@@ -381,16 +516,50 @@ class _WatekKomunikatow(threading.Thread):
     def komunikat(self, msg):
         pass
 
+    def _obsluga(self, n_code, w_param, l_param):
+        return CallNextHookEx(None, n_code, w_param, l_param)
+
+    def _zaloz_hak(self):
+        """Zakłada nowy hak, a dopiero potem zdejmuje stary – bez przerwy w nasłuchu."""
+        nowy = SetWindowsHookExW(self.typ_haka, self._proc, GetModuleHandleW(None), 0)
+        if not nowy:
+            if self._hak:
+                return   # zostaje dotychczasowy
+            raise ctypes.WinError(ctypes.get_last_error())
+        stary, self._hak = self._hak, nowy
+        if stary:
+            UnhookWindowsHookEx(stary)
+            self.odnowienia += 1
+
+    def _zdejmij_hak(self):
+        if self._zegar:
+            KillTimer(None, self._zegar)
+            self._zegar = None
+        if self._hak:
+            UnhookWindowsHookEx(self._hak)
+            self._hak = None
+
+    def _sprzataj_wszystko(self):
+        try:
+            self.sprzataj()
+        finally:
+            self._zdejmij_hak()
+
     def run(self):
         self.tid = GetCurrentThreadId()
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST)
         msg = wintypes.MSG()
         PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_NOREMOVE)   # tworzy kolejkę komunikatów
         try:
+            if self.typ_haka is not None:
+                self._zaloz_hak()
             self.ustaw()
+            if self._hak:
+                self._zegar = SetTimer(None, 0, ODNAWIANIE_HAKA_MS, None)
         except Exception as e:
             self.blad = e
             self.gotowy.set()
-            self.sprzataj()
+            self._sprzataj_wszystko()
             return
         self.gotowy.set()
         try:
@@ -398,11 +567,14 @@ class _WatekKomunikatow(threading.Thread):
                 r = GetMessageW(ctypes.byref(msg), None, 0, 0)
                 if r == 0 or r == -1:
                     break
+                if msg.message == WM_TIMER and not msg.hWnd and self._zegar and msg.wParam == self._zegar:
+                    self._zaloz_hak()
+                    continue
                 self.komunikat(msg)
                 TranslateMessage(ctypes.byref(msg))
                 DispatchMessageW(ctypes.byref(msg))
         finally:
-            self.sprzataj()
+            self._sprzataj_wszystko()
 
     def uruchom(self):
         self.start()
@@ -417,66 +589,82 @@ class _WatekKomunikatow(threading.Thread):
 
 
 class _HakKlawiatury(_WatekKomunikatow):
-    def __init__(self, na_zdarzenie):
+    """Globalny nasłuch klawiatury i skróty programu (F8/F9/F10).
+
+    Skróty obsługuje przede wszystkim hak: „zjada” naciśnięcie, więc nie trafia ono do gry.
+    Te same klawisze są też zarejestrowane w Windows (RegisterHotKey) jako zapas – działają,
+    gdy hak naciśnięcia nie zobaczy (gra uruchomiona jako administrator, hak zdjęty przez
+    Windows). Naciśnięcie zjedzone przez hak nie jest już zgłaszane przez Windows, więc
+    skrót nie zadziała dwa razy."""
+
+    typ_haka = WH_KEYBOARD_LL
+
+    def __init__(self, na_zdarzenie, skroty=()):
         super().__init__("hak-klawiatury")
         self.na_zdarzenie = na_zdarzenie
-        self._proc = HOOKPROC(self._obsluga)   # referencja musi żyć tak długo jak hak
-        self._hak = None
+        self.skroty = tuple(skroty)
+        self.zarejestrowane = []   # identyfikatory skrótów przyjętych przez Windows
 
     def ustaw(self):
-        self._hak = SetWindowsHookExW(WH_KEYBOARD_LL, self._proc, GetModuleHandleW(None), 0)
-        if not self._hak:
-            raise ctypes.WinError(ctypes.get_last_error())
+        for vk in self.skroty:
+            for mod in range(8):   # także z wciśniętym Altem/Ctrl/Shiftem (np. bieg w grze)
+                ident = vk * 8 + mod
+                if RegisterHotKey(None, ident, mod | MOD_NOREPEAT, vk):
+                    self.zarejestrowane.append(ident)
 
     def sprzataj(self):
-        if self._hak:
-            UnhookWindowsHookEx(self._hak)
-            self._hak = None
+        for ident in self.zarejestrowane:
+            UnregisterHotKey(None, ident)
+        self.zarejestrowane = []
+
+    def komunikat(self, msg):
+        if msg.message == WM_HOTKEY:
+            try:
+                self.na_zdarzenie(("s", (msg.lParam >> 16) & 0xFFFF))
+            except Exception:
+                log.exception("Błąd obsługi skrótu")
 
     def _obsluga(self, n_code, w_param, l_param):
         if n_code == HC_ACTION:
             try:
                 kb = KBDLLHOOKSTRUCT.from_address(l_param)
                 z = ("k", kb.scanCode & 0xFF, bool(kb.flags & LLKHF_EXTENDED), kb.vkCode,
-                     w_param in (WM_KEYDOWN, WM_SYSKEYDOWN), bool(kb.flags & LLKHF_INJECTED))
+                     w_param in (WM_KEYDOWN, WM_SYSKEYDOWN), kb.dwExtraInfo == ZNACZNIK)
                 if self.na_zdarzenie(z):
                     return 1   # zdarzenie "zjedzone" – np. skrót F8/F9 nie trafi do gry
             except Exception:
-                traceback.print_exc()
+                log.exception("Błąd w haku klawiatury")
         return CallNextHookEx(None, n_code, w_param, l_param)
 
 
 class _HakMyszy(_WatekKomunikatow):
-    """Przyciski i kółko myszy (hak), pozycja kursora (hak) lub ruch względny (Raw Input)."""
+    """Nasłuch myszy przez Raw Input: przyciski, kółko, ruch względny (kamera w grach)
+    albo pozycja kursora.
+
+    Raw Input nie wstrzymuje myszy w całym systemie. Globalny hak myszy (WH_MOUSE_LL)
+    tak robi: Windows czeka na jego odpowiedź przy każdym ruchu i kliknięciu, a powolny
+    hak (np. przy obciążonym procesorze) potrafi przyblokować kursor i kliknięcia –
+    także w oknie samego Makro."""
 
     def __init__(self, na_zdarzenie, przyciski: bool, ruch: str | None):
-        super().__init__("hak-myszy")
+        super().__init__("nasluch-myszy")
         self.na_zdarzenie = na_zdarzenie
         self.przyciski = przyciski
         self.ruch = ruch
-        self._proc = HOOKPROC(self._obsluga)
-        self._hak = None
         self._okno = None
         self._bufor = ctypes.create_string_buffer(256)
+        self._kursor = wintypes.POINT()
 
     def ustaw(self):
-        if self.przyciski or self.ruch == "pozycja":
-            self._hak = SetWindowsHookExW(WH_MOUSE_LL, self._proc, GetModuleHandleW(None), 0)
-            if not self._hak:
-                raise ctypes.WinError(ctypes.get_last_error())
-        if self.ruch == "wzgledny":
-            self._okno = CreateWindowExW(0, "STATIC", "MakroRawInput", 0, 0, 0, 0, 0,
-                                         _uchwyt(HWND_MESSAGE), None, GetModuleHandleW(None), None)
-            if not self._okno:
-                raise ctypes.WinError(ctypes.get_last_error())
-            rid = RAWINPUTDEVICE(0x01, 0x02, RIDEV_INPUTSINK, self._okno)   # 0x01/0x02 = mysz
-            if not RegisterRawInputDevices(ctypes.byref(rid), 1, ctypes.sizeof(rid)):
-                raise ctypes.WinError(ctypes.get_last_error())
+        self._okno = CreateWindowExW(0, "STATIC", "MakroRawInput", 0, 0, 0, 0, 0,
+                                     _uchwyt(HWND_MESSAGE), None, GetModuleHandleW(None), None)
+        if not self._okno:
+            raise ctypes.WinError(ctypes.get_last_error())
+        rid = RAWINPUTDEVICE(0x01, 0x02, RIDEV_INPUTSINK, self._okno)   # 0x01/0x02 = mysz
+        if not RegisterRawInputDevices(ctypes.byref(rid), 1, ctypes.sizeof(rid)):
+            raise ctypes.WinError(ctypes.get_last_error())
 
     def sprzataj(self):
-        if self._hak:
-            UnhookWindowsHookEx(self._hak)
-            self._hak = None
         if self._okno:
             rid = RAWINPUTDEVICE(0x01, 0x02, RIDEV_REMOVE, None)
             RegisterRawInputDevices(ctypes.byref(rid), 1, ctypes.sizeof(rid))
@@ -486,8 +674,14 @@ class _HakMyszy(_WatekKomunikatow):
     def komunikat(self, msg):
         if msg.message != WM_INPUT:
             return
+        try:
+            self._raw_input(msg.lParam)
+        except Exception:
+            log.exception("Błąd w nasłuchu myszy")
+
+    def _raw_input(self, uchwyt):
         rozmiar = wintypes.UINT(ctypes.sizeof(self._bufor))
-        n = GetRawInputData(msg.lParam, RID_INPUT, self._bufor, ctypes.byref(rozmiar),
+        n = GetRawInputData(uchwyt, RID_INPUT, self._bufor, ctypes.byref(rozmiar),
                             ctypes.sizeof(RAWINPUTHEADER))
         if n == 0 or n == 0xFFFFFFFF or n < ctypes.sizeof(RAWINPUTHEADER):
             return
@@ -495,37 +689,27 @@ class _HakMyszy(_WatekKomunikatow):
         # hDevice == 0 oznacza wejście symulowane programowo – pomijamy.
         if ri.header.dwType != RIM_TYPEMOUSE or not ri.header.hDevice:
             return
-        if ri.mouse.usFlags & MOUSE_MOVE_ABSOLUTE:
-            return
-        dx, dy = ri.mouse.lLastX, ri.mouse.lLastY
-        if dx or dy:
-            try:
+        m = ri.mouse
+        if self.przyciski:
+            flagi = m.u.przyciski.usButtonFlags
+            if flagi:
+                for bit, przycisk, wcisniety in _PRZYCISKI_RAW:
+                    if flagi & bit:
+                        self.na_zdarzenie(("m", przycisk, wcisniety, False))
+                delta = ctypes.c_short(m.u.przyciski.usButtonData).value
+                if flagi & RI_MOUSE_WHEEL:
+                    self.na_zdarzenie(("w", delta, False, False))
+                if flagi & RI_MOUSE_HWHEEL:
+                    self.na_zdarzenie(("w", delta, True, False))
+        dx, dy = m.lLastX, m.lLastY
+        bezwzgledny = bool(m.usFlags & MOUSE_MOVE_ABSOLUTE)
+        if self.ruch == "wzgledny":
+            if not bezwzgledny and (dx or dy):
                 self.na_zdarzenie(("r", dx, dy))
-            except Exception:
-                traceback.print_exc()
-
-    def _obsluga(self, n_code, w_param, l_param):
-        if n_code == HC_ACTION:
-            try:
-                if w_param == WM_MOUSEMOVE:
-                    if self.ruch == "pozycja":
-                        ms = MSLLHOOKSTRUCT.from_address(l_param)
-                        self.na_zdarzenie(("a", ms.pt.x, ms.pt.y, bool(ms.flags & LLMHF_INJECTED)))
-                elif self.przyciski:
-                    ms = MSLLHOOKSTRUCT.from_address(l_param)
-                    wstrz = bool(ms.flags & LLMHF_INJECTED)
-                    if w_param in _PRZYCISKI_MSG:
-                        p, w = _PRZYCISKI_MSG[w_param]
-                        self.na_zdarzenie(("m", p, w, wstrz))
-                    elif w_param in (WM_XBUTTONDOWN, WM_XBUTTONUP):
-                        p = "x1" if (ms.mouseData >> 16) & 0xFFFF == 1 else "x2"
-                        self.na_zdarzenie(("m", p, w_param == WM_XBUTTONDOWN, wstrz))
-                    elif w_param in (WM_MOUSEWHEEL, WM_MOUSEHWHEEL):
-                        delta = ctypes.c_short((ms.mouseData >> 16) & 0xFFFF).value
-                        self.na_zdarzenie(("w", delta, w_param == WM_MOUSEHWHEEL, wstrz))
-            except Exception:
-                traceback.print_exc()
-        return CallNextHookEx(None, n_code, w_param, l_param)
+        elif self.ruch == "pozycja":
+            if bezwzgledny or dx or dy:
+                if GetCursorPos(ctypes.byref(self._kursor)):
+                    self.na_zdarzenie(("a", self._kursor.x, self._kursor.y, False))
 
 
 class _CzytnikPada(threading.Thread):
@@ -595,7 +779,7 @@ class _CzytnikPada(threading.Thread):
                     try:
                         self.na_zdarzenie(("p",) + stan)
                     except Exception:
-                        traceback.print_exc()
+                        log.exception("Błąd w odczycie pada")
             time.sleep(0.004)
 
 
@@ -607,6 +791,7 @@ class SystemWindows:
     def __init__(self):
         ustaw_dpi()
         ustaw_id_aplikacji()
+        podnies_priorytet()
         winmm.timeBeginPeriod(1)   # dokładniejsze odmierzanie czasu (1 ms zamiast ~16 ms)
         self.wyjscie = WyjscieWindows()
         self.xinput = _zaladuj_xinput()
@@ -616,12 +801,13 @@ class SystemWindows:
         self._zamkniety = False
         model.nazwa_systemowa = nazwa_klawisza_systemowa
 
-    def start(self, na_zdarzenie):
+    def start(self, na_zdarzenie, skroty=()):
         """Globalny nasłuch klawiatury (skróty F8/F9/F10 i nagrywanie)."""
-        self._hak_klawiatury = _HakKlawiatury(na_zdarzenie)
+        self._hak_klawiatury = _HakKlawiatury(na_zdarzenie, skroty)
         self._hak_klawiatury.uruchom()
 
     def nagrywanie_start(self, na_zdarzenie, przyciski_myszy: bool, ruch: str | None, pad: bool):
+        log.info("Nagrywanie: mysz=%s, ruch=%s, pad=%s", przyciski_myszy, ruch, pad)
         if przyciski_myszy or ruch:
             self._hak_myszy = _HakMyszy(na_zdarzenie, przyciski_myszy, ruch)
             try:
@@ -640,6 +826,10 @@ class SystemWindows:
         if self._czytnik_pada:
             self._czytnik_pada.zakoncz()
             self._czytnik_pada = None
+        hk = self._hak_klawiatury
+        if hk:
+            log.info("Hak klawiatury: odnowiony %d razy, skróty w Windows: %d",
+                     hk.odnowienia, len(hk.zarejestrowane))
 
     def zamknij(self):
         self.nagrywanie_stop()
@@ -652,6 +842,15 @@ class SystemWindows:
 
     def wlasne_okno_aktywne(self) -> bool:
         return wlasne_okno_aktywne()
+
+    def jestem_administratorem(self) -> bool:
+        return jestem_administratorem()
+
+    def okno_administratora(self) -> str | None:
+        return okno_administratora()
+
+    def uruchom_jako_administrator(self) -> bool:
+        return uruchom_jako_administrator()
 
     def ciemny_pasek(self, okno, ciemny: bool):
         ciemny_pasek_tytulu(okno, ciemny)
