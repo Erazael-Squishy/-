@@ -1,0 +1,21 @@
+{
+ "format": "makro",
+ "wersja": 1,
+ "powtorzenia": 5,
+ "przerwa": [
+  1.0,
+  2.0
+ ],
+ "opoznienie": 3.0,
+ "kroki": [
+  {"typ":"klawisz","klawisz":{"nazwa":"W","scan":17,"ext":false,"vk":87},"akcja":"wcisnij","czas":[0.1,0.1],"ile":1,"odstep":[0.2,0.2],"opis":"zacznij iść do przodu"},
+  {"typ":"czekaj","czas":[1.5,2.0],"opis":"idź przez losowy czas"},
+  {"typ":"klawisz","klawisz":{"nazwa":"Spacja","scan":57,"ext":false,"vk":32},"akcja":"nacisnij","czas":[0.05,0.12],"ile":1,"odstep":[0.2,0.2],"opis":"w trakcie marszu: skok/unik"},
+  {"typ":"czekaj","czas":[0.4,0.8],"opis":""},
+  {"typ":"klawisz","klawisz":{"nazwa":"W","scan":17,"ext":false,"vk":87},"akcja":"pusc","czas":[0.1,0.1],"ile":1,"odstep":[0.2,0.2],"opis":"zatrzymaj się"},
+  {"typ":"mysz","przycisk":"lewy","akcja":"nacisnij","czas":[0.05,0.1],"ile":3,"odstep":[0.3,0.6],"opis":"trzy ataki"},
+  {"typ":"ruch_myszy","dx":400,"dy":0,"czas":[0.3,0.3],"opis":"obrót kamery w prawo"},
+  {"typ":"klawisz","klawisz":{"nazwa":"E","scan":18,"ext":false,"vk":69},"akcja":"nacisnij","czas":[0.1,0.1],"ile":1,"odstep":[0.2,0.2],"opis":"interakcja"},
+  {"typ":"czekaj","czas":[3.0,5.0],"opis":"np. ekran ładowania – z zapasem"}
+ ]
+}

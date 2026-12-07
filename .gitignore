@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+ustawienia.json
+makro_blad.txt
+build/
+dist/
+*.spec

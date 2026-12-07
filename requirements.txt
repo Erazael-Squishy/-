@@ -1,0 +1,2 @@
+# Opcjonalnie: odtwarzanie krokow kontrolera (wirtualny pad Xbox 360, instaluje sterownik ViGEmBus)
+vgamepad>=0.1.0

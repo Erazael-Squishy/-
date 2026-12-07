@@ -1,0 +1,18 @@
+{
+ "format": "makro",
+ "wersja": 1,
+ "powtorzenia": 0,
+ "przerwa": [
+  0.5,
+  1.5
+ ],
+ "opoznienie": 3.0,
+ "kroki": [
+  {"typ":"galka","galka":"lewa","x":0,"y":100,"akcja":"nacisnij","czas":[1.0,1.4],"opis":"idź do przodu"},
+  {"typ":"pad","przycisk":"RB","akcja":"nacisnij","czas":[0.08,0.15],"ile":1,"odstep":[0.2,0.2],"opis":"atak"},
+  {"typ":"czekaj","czas":[0.6,1.0],"opis":""},
+  {"typ":"pad","przycisk":"LT","akcja":"nacisnij","czas":[0.5,0.5],"ile":1,"odstep":[0.2,0.2],"opis":"przytrzymaj spust"},
+  {"typ":"galka","galka":"prawa","x":100,"y":0,"akcja":"nacisnij","czas":[0.3,0.3],"opis":"obrót kamery"},
+  {"typ":"pad","przycisk":"A","akcja":"nacisnij","czas":[0.1,0.1],"ile":2,"odstep":[0.5,0.9],"opis":"dwa razy A"}
+ ]
+}
