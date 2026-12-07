@@ -232,6 +232,24 @@ def wlasne_okno_aktywne() -> bool:
     return pid.value == os.getpid()
 
 
+def ciemny_pasek_tytulu(okno, ciemny: bool):
+    """Ciemny pasek tytułu okna (Windows 10 20H1+ i Windows 11). Na starszych nic nie robi."""
+    try:
+        okno.update_idletasks()
+        GetParent = _f(user32.GetParent, wintypes.HWND, wintypes.HWND)
+        hwnd = GetParent(okno.winfo_id()) or okno.winfo_id()
+        dwm = ctypes.WinDLL("dwmapi")
+        dwm.DwmSetWindowAttribute.restype = ctypes.c_long
+        dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, wintypes.LPVOID,
+                                              wintypes.DWORD]
+        wartosc = ctypes.c_int(1 if ciemny else 0)
+        for atrybut in (20, 19):   # DWMWA_USE_IMMERSIVE_DARK_MODE (19 w starszych Windows 10)
+            if dwm.DwmSetWindowAttribute(hwnd, atrybut, ctypes.byref(wartosc), ctypes.sizeof(wartosc)) == 0:
+                break
+    except Exception:
+        pass
+
+
 def _zaladuj_xinput():
     for nazwa in ("xinput1_4", "xinput1_3", "xinput9_1_0"):
         try:
@@ -619,6 +637,9 @@ class SystemWindows:
 
     def wlasne_okno_aktywne(self) -> bool:
         return wlasne_okno_aktywne()
+
+    def ciemny_pasek(self, okno, ciemny: bool):
+        ciemny_pasek_tytulu(okno, ciemny)
 
     def pady(self) -> list[int]:
         if not self.xinput:

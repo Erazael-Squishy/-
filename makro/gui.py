@@ -13,9 +13,8 @@ import time
 import traceback
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-from tkinter import font as tkfont
 
-from . import model
+from . import model, wyglad
 from .model import Makro, nowy_krok, normalizuj_krok, opisz_krok
 from .silnik import Odtwarzacz, Przerwano, Rejestrator
 
@@ -38,6 +37,7 @@ DOMYSLNE = {
     "ruch_myszy": "brak",
     "zawsze_na_wierzchu": False,
     "ostatni_plik": "",
+    "motyw": "ciemny",
 }
 
 RUCH_MYSZY = [
@@ -54,6 +54,8 @@ def wczytaj_ustawienia() -> dict:
             u.update(json.load(f))
     except (OSError, ValueError):
         pass
+    if u["motyw"] not in wyglad.PALETY:
+        u["motyw"] = "ciemny"
     for klucz in ("skrot_nagrywanie", "skrot_odtwarzanie", "skrot_pauza"):
         if u[klucz] not in model.VK_F:
             u[klucz] = DOMYSLNE[klucz]
@@ -100,19 +102,19 @@ def parsuj_calkowita(tekst: str, nazwa: str, minimum: int, maksimum: int) -> int
 class PoleZakresu(ttk.Frame):
     """[0,1] s  ☐ losowo, do [0,3] s"""
 
-    def __init__(self, master, zakres, jednostka="s", minimum=0.0, maksimum=None):
+    def __init__(self, master, zakres, jednostka="s", minimum=0.0, maksimum=None, szerokosc=8):
         super().__init__(master)
         self.jednostka, self.minimum, self.maksimum = jednostka, minimum, maksimum
         self.v_od = tk.StringVar(value=liczba_tekst(zakres[0]))
         self.v_do = tk.StringVar(value=liczba_tekst(zakres[1]))
         self.v_los = tk.BooleanVar(value=zakres[1] > zakres[0])
         self._wlaczone = True
-        self.e_od = ttk.Entry(self, textvariable=self.v_od, width=8, justify="right")
+        self.e_od = ttk.Entry(self, textvariable=self.v_od, width=szerokosc, justify="right")
         self.e_od.pack(side="left")
         ttk.Label(self, text=jednostka).pack(side="left", padx=(3, 12))
         self.cb = ttk.Checkbutton(self, text="losowo, do", variable=self.v_los, command=self._odswiez)
         self.cb.pack(side="left")
-        self.e_do = ttk.Entry(self, textvariable=self.v_do, width=8, justify="right")
+        self.e_do = ttk.Entry(self, textvariable=self.v_do, width=szerokosc, justify="right")
         self.e_do.pack(side="left", padx=(4, 0))
         ttk.Label(self, text=jednostka).pack(side="left", padx=(3, 0))
         self._odswiez()
@@ -143,17 +145,20 @@ class PoleZakresu(ttk.Frame):
 # ------------------------------------------------------------------ edytor kroku
 class EdytorKroku(tk.Toplevel):
     def __init__(self, app: "Aplikacja", krok: dict, nowy=False):
-        super().__init__(app.root)
+        super().__init__(app.root, bg=app.p["tlo"])
         self.app = app
         self.k = copy.deepcopy(krok)
         self.wynik = None
         self.title(("Nowy krok – " if nowy else "Edycja kroku – ") + model.TYPY[krok["typ"]])
         self.transient(app.root)
         self.resizable(False, False)
-        self.f = ttk.Frame(self, padding=14)
+        app.system.ciemny_pasek(self, app.ust["motyw"] == "ciemny")
+        self.f = ttk.Frame(self, padding=(20, 16, 20, 16))
         self.f.pack(fill="both", expand=True)
         self.f.columnconfigure(1, weight=1)
-        self._nr = 0
+        ttk.Label(self.f, text=f"{SYMBOLE[krok['typ']]}  {model.TYPY[krok['typ']]}",
+                  font=app.cz.duza).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        self._nr = 1
         self._radia = []
         getattr(self, "_buduj_" + krok["typ"])()
 
@@ -162,8 +167,8 @@ class EdytorKroku(tk.Toplevel):
 
         przyciski = ttk.Frame(self.f)
         przyciski.grid(row=self._nr, column=0, columnspan=2, sticky="e", pady=(14, 0))
-        ttk.Button(przyciski, text="OK", command=self._ok, width=12).pack(side="left", padx=4)
-        ttk.Button(przyciski, text="Anuluj", command=self._anuluj, width=12).pack(side="left")
+        ttk.Button(przyciski, text="Anuluj", command=self._anuluj, width=12).pack(side="left", padx=(0, 8))
+        ttk.Button(przyciski, text="OK", style="Akcent.TButton", command=self._ok, width=12).pack(side="left")
         self.bind("<Escape>", lambda e: self._anuluj())
         self.protocol("WM_DELETE_WINDOW", self._anuluj)
         self._odswiez()
@@ -190,12 +195,12 @@ class EdytorKroku(tk.Toplevel):
         widget.grid(row=self._nr, column=1, sticky="w", pady=5)
         self._nr += 1
         if podpowiedz:
-            ttk.Label(self.f, text=podpowiedz, foreground="#666", wraplength=430,
+            ttk.Label(self.f, text=podpowiedz, style="Dim.TLabel", wraplength=430,
                       justify="left").grid(row=self._nr, column=1, sticky="w", pady=(0, 6))
             self._nr += 1
 
     def _podpowiedz(self, tekst):
-        ttk.Label(self.f, text=tekst, foreground="#666", wraplength=560, justify="left").grid(
+        ttk.Label(self.f, text=tekst, style="Dim.TLabel", wraplength=560, justify="left").grid(
             row=self._nr, column=0, columnspan=2, sticky="w", pady=(6, 2))
         self._nr += 1
 
@@ -438,13 +443,17 @@ class EdytorKroku(tk.Toplevel):
 
 
 # ------------------------------------------------------------------ główne okno
-KOLORY_STANU = {
-    "gotowy": ("#e8e8e8", "#333", "GOTOWY"),
-    "nagrywanie": ("#d93030", "white", "● NAGRYWANIE"),
-    "odliczanie": ("#2f7d32", "white", "▶ START ZA CHWILĘ"),
-    "odtwarzanie": ("#2f7d32", "white", "▶ ODTWARZANIE"),
-    "pauza": ("#e08a00", "white", "‖ PAUZA"),
+# stan: (kolor tła z palety, kolor tekstu z palety lub None = biały, napis)
+STANY = {
+    "gotowy": ("przycisk", "tekst2", "GOTOWY"),
+    "nagrywanie": ("nagr", None, "●  NAGRYWANIE"),
+    "odliczanie": ("odtw", None, "▶  ZA CHWILĘ START"),
+    "odtwarzanie": ("odtw", None, "▶  ODTWARZANIE"),
+    "pauza": ("pauza", None, "‖  PAUZA"),
 }
+
+SYMBOLE = {"klawisz": "⌨", "mysz": "◉", "pad": "✜", "galka": "◎", "ruch_myszy": "↔",
+           "czekaj": "◷", "nagranie": "●"}
 
 POMOC = """NAGRYWANIE
 • Kliknij „● Nagraj” albo naciśnij {nagr} – także w grze. Wykonaj ruchy, potem naciśnij {nagr} ponownie.
@@ -452,7 +461,7 @@ POMOC = """NAGRYWANIE
 • Najlepiej startuj i kończ nagrywanie klawiszem {nagr} w grze – wtedy nie nagra się przełączanie okien.
 • Kliknięcia w okno tego programu nie są nagrywane.
 
-KROKI RĘCZNE (przyciski po prawej)
+KROKI RĘCZNE (PRZYCISKI PO PRAWEJ)
 • Klawisz / przycisk myszy / przycisk pada: naciśnij na określony czas, kilka razy, z odstępami.
 • Każdy czas może być stały albo losowy z przedziału („losowo, do …”).
 • „Tylko wciśnij” i „Tylko puść” pozwalają robić kombinacje (np. trzymaj W i skacz).
@@ -463,7 +472,7 @@ KROKI RĘCZNE (przyciski po prawej)
 
 ODTWARZANIE
 • Ustaw „Powtórz” (0 = bez końca) i przerwę między powtórzeniami (też może być losowa).
-• „▶ Odtwórz” startuje po kilku sekundach (żebyś zdążył przełączyć się do gry).
+• „▶ Odtwórz” startuje po kilku sekundach („Opóźnienie startu”), żebyś zdążył przełączyć się do gry.
 • {odtw} w grze = start od razu, {odtw} ponownie = STOP. {pauza} = pauza / wznowienie.
 • Przy zatrzymaniu wszystkie wciśnięte klawisze i przyciski są automatycznie puszczane.
 
@@ -499,6 +508,8 @@ class Aplikacja:
         self._ostrzezono_pad = False
         self._watek = None
         self._przedrostek = ""
+        self._okno_pomocy = None
+        self._t_nagrywania = time.perf_counter()
         self.skroty = {
             model.VK_F[self.ust["skrot_nagrywanie"]]: "nagrywanie",
             model.VK_F[self.ust["skrot_odtwarzanie"]]: "odtwarzanie",
@@ -526,56 +537,66 @@ class Aplikacja:
     # ================================================================== budowa okna
     def _buduj(self):
         r = self.root
+        self.cz = wyglad.Czcionki(r)
+        self.p = wyglad.zastosuj(r, self.ust["motyw"], self.cz)
         skala = max(1.0, r.winfo_fpixels("1i") / 96)
-        szer = min(int(1060 * skala), int(r.winfo_screenwidth() * 0.92))
-        wys = min(int(660 * skala), int(r.winfo_screenheight() * 0.85))
+        szer = min(int(1140 * skala), int(r.winfo_screenwidth() * 0.92))
+        wys = min(int(740 * skala), int(r.winfo_screenheight() * 0.86))
         r.geometry(f"{szer}x{wys}")
-        self.pogrubiona = tkfont.nametofont("TkDefaultFont").copy()
-        self.pogrubiona.configure(weight="bold")
-        r.minsize(min(int(860 * skala), szer), min(int(520 * skala), wys))
-        styl = ttk.Style(r)
-        if "vista" not in styl.theme_names():
-            styl.theme_use("clam")
-        styl.configure("Duzy.TButton", padding=(10, 6))
-        styl.configure("Treeview", rowheight=int(22 * skala))
+        r.minsize(min(int(920 * skala), szer), min(int(580 * skala), wys))
         r.attributes("-topmost", bool(self.ust["zawsze_na_wierzchu"]))
+        self._ikona = wyglad.ikona(r)
+        r.iconphoto(True, self._ikona)
 
         n, o, p = self.ust["skrot_nagrywanie"], self.ust["skrot_odtwarzanie"], self.ust["skrot_pauza"]
 
-        # ---- pasek narzędzi
-        pasek = ttk.Frame(r, padding=(8, 8, 8, 4))
-        pasek.pack(fill="x")
+        # ---- nagłówek
+        nag = ttk.Frame(r, style="Panel.TFrame", padding=(18, 10, 12, 10))
+        nag.pack(fill="x")
+        ttk.Label(nag, text="Makro", style="Tytul.TLabel").pack(side="left")
+        ttk.Label(nag, text="nagrywanie i powtarzanie ruchów",
+                  style="PanelDim.TLabel").pack(side="left", padx=(10, 28), pady=(6, 0))
         for tekst, cmd in [("Nowe", self.nowe), ("Otwórz…", self.otworz), ("Zapisz", self.zapisz),
                            ("Zapisz jako…", self.zapisz_jako)]:
-            ttk.Button(pasek, text=tekst, command=cmd).pack(side="left", padx=(0, 4))
-        ttk.Separator(pasek, orient="vertical").pack(side="left", fill="y", padx=8)
-        self.b_nagraj = ttk.Button(pasek, text=f"● Nagraj ({n})", style="Duzy.TButton",
+            ttk.Button(nag, text=tekst, style="Panel.TButton", command=cmd).pack(side="left")
+        ttk.Button(nag, text="Pomoc", style="Panel.TButton", command=self.pomoc).pack(side="right")
+        self.b_motyw = ttk.Button(nag, style="Panel.TButton", command=self.przelacz_motyw)
+        self.b_motyw.pack(side="right", padx=(0, 4))
+        ttk.Separator(r).pack(fill="x")
+
+        # ---- główne akcje
+        akcje = ttk.Frame(r, padding=(16, 14, 16, 6))
+        akcje.pack(fill="x")
+        self.b_nagraj = ttk.Button(akcje, style="Nagraj.TButton",
                                    command=lambda: self.przelacz_nagrywanie(z_gry=False))
-        self.b_nagraj.pack(side="left", padx=(0, 4))
-        self.b_odtworz = ttk.Button(pasek, text=f"▶ Odtwórz ({o})", style="Duzy.TButton",
+        self.b_nagraj.pack(side="left", padx=(0, 8))
+        self.b_odtworz = ttk.Button(akcje, text=f"▶  Odtwórz   {o}", style="Odtworz.TButton",
                                     command=lambda: self.odtwarzanie_start(z_gry=False))
-        self.b_odtworz.pack(side="left", padx=(0, 4))
-        self.b_pauza = ttk.Button(pasek, text=f"‖ Pauza ({p})", style="Duzy.TButton", command=self.pauza)
-        self.b_pauza.pack(side="left", padx=(0, 4))
-        self.b_stop = ttk.Button(pasek, text="■ Stop", style="Duzy.TButton", command=self.stop)
+        self.b_odtworz.pack(side="left", padx=(0, 8))
+        self.b_pauza = ttk.Button(akcje, text=f"‖  Pauza   {p}", style="Pauza.TButton", command=self.pauza)
+        self.b_pauza.pack(side="left", padx=(0, 8))
+        self.b_stop = ttk.Button(akcje, text="■  Stop", style="Stop.TButton", command=self.stop)
         self.b_stop.pack(side="left")
-        ttk.Button(pasek, text="Pomoc", command=self.pomoc).pack(side="right")
+        ttk.Label(akcje, style="Dim.TLabel", justify="right",
+                  text=f"Skróty działają też w grze:\n{n} nagrywanie  ·  {o} start / stop  ·  {p} pauza"
+                  ).pack(side="right")
 
         if not self.system.dziala:
             ttk.Label(r, text="Tryb podglądu: to nie jest Windows – program nie będzie naciskał klawiszy "
                               "ani nagrywał. Możesz edytować i zapisywać makra.",
-                      foreground="#a05000", padding=(10, 0)).pack(fill="x")
+                      style="Ostrzezenie.TLabel", padding=(18, 2)).pack(fill="x")
 
         # ---- opcje nagrywania
-        ramka = ttk.LabelFrame(r, text="Nagrywanie", padding=(10, 4))
-        ramka.pack(fill="x", padx=8, pady=4)
+        ramka = ttk.LabelFrame(r, text="  NAGRYWANIE  ", padding=(14, 8, 14, 10))
+        ramka.pack(fill="x", padx=16, pady=(8, 4))
         self.v_n_klaw = tk.BooleanVar(value=self.ust["nagrywaj_klawiature"])
         self.v_n_mysz = tk.BooleanVar(value=self.ust["nagrywaj_mysz"])
         self.v_n_pad = tk.BooleanVar(value=self.ust["nagrywaj_pad"])
-        for tekst, v in [("klawiatura", self.v_n_klaw), ("przyciski i kółko myszy", self.v_n_mysz),
-                         ("kontroler (pad)", self.v_n_pad)]:
-            ttk.Checkbutton(ramka, text=tekst, variable=v, command=self._zapisz_opcje).pack(side="left", padx=(0, 14))
-        ttk.Label(ramka, text="Ruch myszy:").pack(side="left", padx=(10, 4))
+        for tekst, v in [("Klawiatura", self.v_n_klaw), ("Przyciski i kółko myszy", self.v_n_mysz),
+                         ("Kontroler (pad)", self.v_n_pad)]:
+            ttk.Checkbutton(ramka, text=tekst, variable=v,
+                            command=self._zapisz_opcje).pack(side="left", padx=(0, 18))
+        ttk.Label(ramka, text="Ruch myszy:").pack(side="left", padx=(6, 6))
         self.v_ruch = tk.StringVar(value=dict(RUCH_MYSZY).get(self.ust["ruch_myszy"], RUCH_MYSZY[0][1]))
         cb = ttk.Combobox(ramka, values=[t for _, t in RUCH_MYSZY], textvariable=self.v_ruch,
                           state="readonly", width=32)
@@ -585,18 +606,54 @@ class Aplikacja:
         ttk.Checkbutton(ramka, text="Okno zawsze na wierzchu", variable=self.v_top,
                         command=self._zmiana_top).pack(side="right")
 
+        # ---- pasek stanu (pakowany przed listą, żeby nie znikał przy małym oknie)
+        stan = ttk.Frame(r, style="Panel.TFrame", padding=(14, 8))
+        stan.pack(fill="x", side="bottom")
+        self.l_stan = tk.Label(stan, width=18, padx=10, pady=4, bd=0, font=self.cz.mala_pogr)
+        self.l_stan.pack(side="left")
+        self.v_status = tk.StringVar()
+        ttk.Label(stan, textvariable=self.v_status, style="Panel.TLabel",
+                  padding=(12, 0)).pack(side="left", fill="x", expand=True)
+        self.v_szacunek = tk.StringVar()
+        ttk.Label(stan, textvariable=self.v_szacunek, style="PanelDim.TLabel").pack(side="right")
+
+        # ---- ustawienia odtwarzania
+        dol = ttk.LabelFrame(r, text="  ODTWARZANIE  ", padding=(14, 8, 14, 10))
+        dol.pack(fill="x", padx=16, pady=(4, 12), side="bottom")
+        ttk.Label(dol, text="Powtórz:").pack(side="left")
+        self.v_powt = tk.StringVar()
+        ttk.Spinbox(dol, from_=0, to=1000000, textvariable=self.v_powt, width=7).pack(side="left", padx=6)
+        ttk.Label(dol, text="razy  (0 = bez końca)", style="Dim.TLabel").pack(side="left", padx=(0, 22))
+        ttk.Label(dol, text="Przerwa między powtórzeniami:").pack(side="left", padx=(0, 6))
+        self.p_przerwa = PoleZakresu(dol, [0, 0], szerokosc=6)
+        self.p_przerwa.pack(side="left", padx=(0, 22))
+        ttk.Label(dol, text="Opóźnienie startu:").pack(side="left")
+        self.v_opozn = tk.StringVar()
+        ttk.Spinbox(dol, from_=0, to=60, textvariable=self.v_opozn, width=4).pack(side="left", padx=6)
+        ttk.Label(dol, text="s").pack(side="left")
+        for v in (self.v_powt, self.v_opozn, self.p_przerwa.v_od, self.p_przerwa.v_do, self.p_przerwa.v_los):
+            v.trace_add("write", lambda *_: self._zmiana_ustawien_odtwarzania())
+
         # ---- lista kroków + przyciski
-        srodek = ttk.Frame(r, padding=(8, 4))
+        srodek = ttk.Frame(r, padding=(16, 6, 16, 4))
         srodek.pack(fill="both", expand=True)
         lewa = ttk.Frame(srodek)
         lewa.pack(side="left", fill="both", expand=True)
+        narzedzia = ttk.Frame(lewa, padding=(0, 8, 0, 0))
+        narzedzia.pack(side="bottom", fill="x")
+        ttk.Label(narzedzia, text="ZAZNACZONY KROK", style="Sekcja.TLabel").pack(side="left", padx=(0, 10))
+        for tekst, cmd in [("✎  Edytuj…", self.edytuj), ("⧉  Duplikuj", self.duplikuj),
+                           ("✕  Usuń", self.usun), ("▲  W górę", lambda: self.przesun(-1)),
+                           ("▼  W dół", lambda: self.przesun(1))]:
+            ttk.Button(narzedzia, text=tekst, style="Maly.TButton", command=cmd).pack(side="left", padx=(0, 6))
+        ttk.Label(narzedzia, text="dwuklik = edycja", style="Dim.TLabel").pack(side="right")
         kolumny = ("nr", "typ", "szczegoly", "czas")
         self.lista = ttk.Treeview(lewa, columns=kolumny, show="headings", selectmode="browse")
-        for kol, tekst, szer, rozc in [("nr", "#", 40, False), ("typ", "Krok", 120, False),
-                                       ("szczegoly", "Co robi", 480, True), ("czas", "Czas", 120, False)]:
+        for kol, tekst, szer, rozc in [("nr", "#", 44, False), ("typ", "KROK", 150, False),
+                                       ("szczegoly", "CO ROBI", 470, True), ("czas", "CZAS", 120, False)]:
             self.lista.heading(kol, text=tekst, anchor="w")
             self.lista.column(kol, width=int(szer * skala), stretch=rozc, anchor="w")
-        self.lista.tag_configure("aktywny", background="#ffe08a")
+        self._konfiguruj_tagi()
         przewijak = ttk.Scrollbar(lewa, orient="vertical", command=self.lista.yview)
         self.lista.configure(yscrollcommand=przewijak.set)
         self.lista.pack(side="left", fill="both", expand=True)
@@ -604,52 +661,50 @@ class Aplikacja:
         self.lista.bind("<Double-1>", lambda e: self.edytuj())
         self.lista.bind("<Return>", lambda e: self.edytuj())
         self.lista.bind("<Delete>", lambda e: self.usun())
-        self.pusto = ttk.Label(self.lista, foreground="#777", background="white", justify="center",
-                               text=f"Brak kroków.\n\nKliknij „● Nagraj” (albo {n} w grze),\n"
+        self.pusto = ttk.Label(self.lista, style="Pusto.TLabel", justify="center",
+                               text=f"Brak kroków\n\nKliknij  „●  Nagraj”  (albo {n} w grze)\n"
                                     "albo dodaj kroki przyciskami po prawej.")
 
-        prawa = ttk.Frame(srodek, padding=(10, 0, 0, 0))
+        prawa = ttk.Frame(srodek, padding=(14, 0, 0, 0))
         prawa.pack(side="left", fill="y")
-        ttk.Label(prawa, text="Dodaj krok:", font=self.pogrubiona).pack(anchor="w", pady=(0, 4))
-        for tekst, typ in [("Klawisz", "klawisz"), ("Przycisk myszy", "mysz"), ("Przycisk pada", "pad"),
-                           ("Gałka pada", "galka"), ("Ruch myszy", "ruch_myszy"), ("Czekaj", "czekaj")]:
-            ttk.Button(prawa, text="+ " + tekst, width=18,
-                       command=lambda t=typ: self.dodaj_krok(t)).pack(fill="x", pady=1)
-        ttk.Separator(prawa).pack(fill="x", pady=8)
-        for tekst, cmd in [("Edytuj…", self.edytuj), ("Duplikuj", self.duplikuj), ("Usuń", self.usun),
-                           ("▲ W górę", lambda: self.przesun(-1)), ("▼ W dół", lambda: self.przesun(1))]:
-            ttk.Button(prawa, text=tekst, width=18, command=cmd).pack(fill="x", pady=1)
+        ttk.Label(prawa, text="DODAJ KROK", style="Sekcja.TLabel").pack(anchor="w", pady=(0, 6))
+        for typ in ("klawisz", "mysz", "pad", "galka", "ruch_myszy", "czekaj"):
+            tekst = {"mysz": "Przycisk myszy"}.get(typ, model.TYPY[typ])
+            ttk.Button(prawa, text=f"{SYMBOLE[typ]}   {tekst}", width=20, style="Boczny.TButton",
+                       command=lambda t=typ: self.dodaj_krok(t)).pack(fill="x", pady=2)
 
-        # ---- ustawienia odtwarzania
-        dol = ttk.LabelFrame(r, text="Odtwarzanie", padding=(10, 4))
-        dol.pack(fill="x", padx=8, pady=4)
-        ttk.Label(dol, text="Powtórz:").pack(side="left")
-        self.v_powt = tk.StringVar()
-        ttk.Spinbox(dol, from_=0, to=1000000, textvariable=self.v_powt, width=7).pack(side="left", padx=4)
-        ttk.Label(dol, text="razy (0 = bez końca)").pack(side="left", padx=(0, 18))
-        ttk.Label(dol, text="Przerwa między powtórzeniami:").pack(side="left", padx=(0, 4))
-        self.p_przerwa = PoleZakresu(dol, [0, 0])
-        self.p_przerwa.pack(side="left", padx=(0, 18))
-        ttk.Label(dol, text="Start po kliknięciu za:").pack(side="left")
-        self.v_opozn = tk.StringVar()
-        ttk.Spinbox(dol, from_=0, to=60, textvariable=self.v_opozn, width=4).pack(side="left", padx=4)
-        ttk.Label(dol, text="s").pack(side="left")
-        for v in (self.v_powt, self.v_opozn, self.p_przerwa.v_od, self.p_przerwa.v_do, self.p_przerwa.v_los):
-            v.trace_add("write", lambda *_: self._zmiana_ustawien_odtwarzania())
-
-        # ---- pasek stanu
-        stan = ttk.Frame(r, padding=(8, 2, 8, 8))
-        stan.pack(fill="x")
-        self.l_stan = tk.Label(stan, width=20, padx=8, pady=3, font=self.pogrubiona)
-        self.l_stan.pack(side="left")
-        self.v_status = tk.StringVar()
-        ttk.Label(stan, textvariable=self.v_status, padding=(10, 0)).pack(side="left", fill="x", expand=True)
-        self.v_szacunek = tk.StringVar()
-        ttk.Label(stan, textvariable=self.v_szacunek, foreground="#555").pack(side="right")
-
+        self._zastosuj_motyw(pierwszy_raz=True)
         r.bind("<Control-s>", lambda e: self.zapisz())
         r.bind("<Control-o>", lambda e: self.otworz())
         r.bind("<Control-n>", lambda e: self.nowe())
+
+    # ================================================================== motyw
+    def _konfiguruj_tagi(self):
+        p = self.p
+        # Kolejność ma znaczenie: tag utworzony wcześniej ma pierwszeństwo.
+        self.lista.tag_configure("aktywny", background=p["aktywny"], foreground=p["aktywny_tekst"])
+        self.lista.tag_configure("czekaj", foreground=p["tekst2"])
+        self.lista.tag_configure("pasek", background=p["pasek"])
+
+    def _zastosuj_motyw(self, pierwszy_raz=False):
+        ciemny = self.ust["motyw"] == "ciemny"
+        if not pierwszy_raz:
+            self.p = wyglad.zastosuj(self.root, self.ust["motyw"], self.cz)
+            self._konfiguruj_tagi()
+            if self._okno_pomocy is not None and self._okno_pomocy.winfo_exists():
+                self._okno_pomocy.destroy()
+        self._odswiez_odznake()
+        self.b_motyw.configure(text="☀  Jasny motyw" if ciemny else "☾  Ciemny motyw")
+        self.system.ciemny_pasek(self.root, ciemny)
+
+    def przelacz_motyw(self):
+        self.ust["motyw"] = "jasny" if self.ust["motyw"] == "ciemny" else "ciemny"
+        zapisz_ustawienia(self.ust)
+        self._zastosuj_motyw()
+
+    def _odswiez_odznake(self):
+        tlo, kolor, tekst = STANY[self.stan]
+        self.l_stan.configure(bg=self.p[tlo], fg=self.p[kolor] if kolor else "#ffffff", text=tekst)
 
     # ================================================================== zdarzenia z wątków nasłuchu
     def _zdarzenie_wejscia(self, z) -> bool:
@@ -888,13 +943,19 @@ class Aplikacja:
             self._podswietl(idx)
         self.v_status.set(f"{tekst}   (minęło {minelo})   {self.ust['skrot_odtwarzanie']} = stop")
 
+    def _tagi_wiersza(self, i: int) -> tuple:
+        tagi = ("pasek",) if i % 2 else ()
+        if i < len(self.makro.kroki) and self.makro.kroki[i]["typ"] == "czekaj":
+            tagi += ("czekaj",)
+        return tagi
+
     def _podswietl(self, idx):
         if self._aktywny_wiersz is not None and self.lista.exists(self._aktywny_wiersz):
-            self.lista.item(self._aktywny_wiersz, tags=())
+            self.lista.item(self._aktywny_wiersz, tags=self._tagi_wiersza(int(self._aktywny_wiersz)))
         self._aktywny_wiersz = None
         if idx is not None and self.lista.exists(str(idx)):
             self._aktywny_wiersz = str(idx)
-            self.lista.item(self._aktywny_wiersz, tags=("aktywny",))
+            self.lista.item(self._aktywny_wiersz, tags=("aktywny",) + self._tagi_wiersza(idx))
             self.lista.see(self._aktywny_wiersz)
 
     def _koniec_odtwarzania(self, ukonczono: bool, blad):
@@ -930,11 +991,10 @@ class Aplikacja:
     # ================================================================== stan i wygląd
     def _ustaw_stan(self, stan):
         self.stan = stan
-        tlo, kolor, tekst = KOLORY_STANU[stan]
-        self.l_stan.configure(bg=tlo, fg=kolor, text=tekst)
+        self._odswiez_odznake()
         gotowy = stan == "gotowy"
         n = self.ust["skrot_nagrywanie"]
-        self.b_nagraj.configure(text=f"■ Zakończ nagrywanie ({n})" if stan == "nagrywanie" else f"● Nagraj ({n})",
+        self.b_nagraj.configure(text=f"■  Zakończ nagrywanie   {n}" if stan == "nagrywanie" else f"●  Nagraj   {n}",
                                 state="normal" if stan in ("gotowy", "nagrywanie") else "disabled")
         self.b_odtworz.configure(state="normal" if gotowy else "disabled")
         self.b_pauza.configure(state="normal" if stan in ("odtwarzanie", "pauza", "odliczanie") else "disabled")
@@ -966,16 +1026,26 @@ class Aplikacja:
         zapisz_ustawienia(self.ust)
 
     def pomoc(self):
-        okno = tk.Toplevel(self.root)
+        if self._okno_pomocy is not None and self._okno_pomocy.winfo_exists():
+            self._okno_pomocy.lift()
+            return
+        p = self.p
+        okno = tk.Toplevel(self.root, bg=p["tlo"])
+        self._okno_pomocy = okno
         okno.title("Pomoc – Makro")
         okno.transient(self.root)
         tekst = POMOC.format(nagr=self.ust["skrot_nagrywanie"], odtw=self.ust["skrot_odtwarzanie"],
                              pauza=self.ust["skrot_pauza"])
-        t = tk.Text(okno, wrap="word", width=96, height=34, padx=12, pady=10, relief="flat")
-        t.insert("1.0", tekst)
+        t = tk.Text(okno, wrap="word", width=100, height=32, padx=20, pady=16, relief="flat", bd=0,
+                    bg=p["pole"], fg=p["tekst"], font=self.cz.zwykla, highlightthickness=0,
+                    selectbackground=p["zazn"], selectforeground=p["zazn_tekst"], spacing1=2, spacing3=2)
+        t.tag_configure("naglowek", foreground=p["akcent"], font=self.cz.pogrubiona, spacing1=10)
+        for linia in tekst.split("\n"):
+            t.insert("end", linia + "\n", ("naglowek",) if linia.isupper() else ())
         t.configure(state="disabled")
-        t.pack(fill="both", expand=True)
-        ttk.Button(okno, text="Zamknij", command=okno.destroy).pack(pady=8)
+        t.pack(fill="both", expand=True, padx=1, pady=1)
+        ttk.Button(okno, text="Zamknij", style="Akcent.TButton", command=okno.destroy).pack(pady=12)
+        self.system.ciemny_pasek(okno, self.ust["motyw"] == "ciemny")
 
     # ================================================================== lista kroków
     def _odswiez_liste(self, zaznacz=None):
@@ -983,7 +1053,8 @@ class Aplikacja:
         self.lista.delete(*self.lista.get_children())
         for i, k in enumerate(self.makro.kroki):
             typ, szczegoly, czas = opisz_krok(k)
-            self.lista.insert("", "end", iid=str(i), values=(i + 1, typ, szczegoly, czas))
+            self.lista.insert("", "end", iid=str(i), tags=self._tagi_wiersza(i),
+                              values=(i + 1, f"{SYMBOLE[k['typ']]}  {typ}", szczegoly, czas))
         if self.makro.kroki:
             self.pusto.place_forget()
         else:
@@ -1077,7 +1148,7 @@ class Aplikacja:
         try:
             powt = parsuj_calkowita(self.v_powt.get(), "Powtórz", 0, 1000000)
             przerwa = self.p_przerwa.pobierz("Przerwa między powtórzeniami")
-            opozn = parsuj_liczbe(self.v_opozn.get(), "Start po kliknięciu", 0, 600)
+            opozn = parsuj_liczbe(self.v_opozn.get(), "Opóźnienie startu", 0, 600)
         except ValueError as e:
             if pokaz_blad:
                 messagebox.showerror("Popraw ustawienia odtwarzania", str(e))

@@ -10,6 +10,7 @@ Prosty program dla Windows w stylu TinyTask, ale z dodatkami:
 - nagrania można **przyspieszać, zwalniać i „rozmywać”** (losowe odstępy ±%),
 - **powtarza makro** podaną liczbę razy albo bez końca, z (losową) przerwą między powtórzeniami,
 - działa ze **skrótami z poziomu gry**: F8 nagrywanie, F9 start/stop, F10 pauza.
+- ma **ciemny motyw** (domyślnie); przycisk w prawym górnym rogu przełącza na jasny.
 
 ![Okno programu z przykładowym makrem](przyklady/okno.png)
 
@@ -70,7 +71,7 @@ Na dole okna ustaw:
 
 - **Powtórz**: liczba powtórzeń, *0* = bez końca,
 - **Przerwa między powtórzeniami**: stała albo losowa,
-- **Start po kliknięciu za**: ile sekund masz na przełączenie się do gry po kliknięciu „▶ Odtwórz”.
+- **Opóźnienie startu**: ile sekund masz na przełączenie się do gry po kliknięciu „▶ Odtwórz”.
 
 Skróty, które działają także w grze:
 
@@ -128,6 +129,7 @@ makro/gui.py            okno programu i edytor kroków
 makro/silnik.py         odtwarzanie i nagrywanie (losowanie czasów, pauza, puszczanie klawiszy)
 makro/model.py          kroki makra, lista klawiszy i przycisków, zapis/odczyt
 makro/windows.py        współpraca z Windows: symulowanie wejścia, nasłuch, XInput, wirtualny pad
+makro/wyglad.py         kolory i style (motyw ciemny i jasny)
 makro/atrapa.py         tryb podglądu na innych systemach (nic nie naciska)
 tests/                  testy silnika
 ```

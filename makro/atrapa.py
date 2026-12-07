@@ -68,3 +68,6 @@ class SystemAtrapa:
 
     def dzwiek(self, rodzaj):
         pass
+
+    def ciemny_pasek(self, okno, ciemny):
+        pass
