@@ -102,6 +102,9 @@ def zastosuj(root: tk.Tk, motyw: str, cz: Czcionki) -> dict:
     przycisk("TButton", p["przycisk"], p["przycisk_hover"], p["przycisk_wcisn"], p["tekst"], p["ramka"])
     przycisk("Boczny.TButton", p["przycisk"], p["przycisk_hover"], p["przycisk_wcisn"], p["tekst"],
              p["ramka"], padding=(12, 6), anchor="w")
+    # niższa wersja przycisków bocznych – gdy okno jest za niskie na pełną kolumnę
+    przycisk("BocznyCiasny.TButton", p["przycisk"], p["przycisk_hover"], p["przycisk_wcisn"], p["tekst"],
+             p["ramka"], padding=(12, 2), anchor="w")
     przycisk("Panel.TButton", p["panel"], p["przycisk_hover"], p["przycisk_wcisn"], p["tekst"],
              p["panel"], padding=(12, 6))
     przycisk("Maly.TButton", p["przycisk"], p["przycisk_hover"], p["przycisk_wcisn"], p["tekst"],

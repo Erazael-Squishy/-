@@ -187,6 +187,166 @@ class PoleZakresu(ttk.Frame):
         return [min(a, b), max(a, b)]
 
 
+# ------------------------------------------------------------------ układ dopasowany do szerokości okna
+def podziel_na_wiersze(szerokosci, odstepy, dostepne) -> list[list[int]]:
+    """Dzieli elementy na wiersze jak słowa w akapicie: element przechodzi do nowego wiersza,
+    gdy w bieżącym zabrakłoby dla niego miejsca. odstepy[i] to odstęp przed i-tym elementem
+    (pomijany, gdy element zaczyna wiersz). Zwraca indeksy elementów w kolejnych wierszach."""
+    wiersze: list[list[int]] = []
+    x = 0
+    for i, (szer, odstep) in enumerate(zip(szerokosci, odstepy)):
+        if wiersze and x + odstep + szer <= dostepne:
+            wiersze[-1].append(i)
+            x += odstep + szer
+        else:
+            wiersze.append([i])
+            x = szer
+    return wiersze
+
+
+def _liczby(wartosc) -> list[int]:
+    """Liczby z opcji Tk podanej jako liczba, krotka albo tekst "a b" (np. padx, padding)."""
+    czesci = wartosc if isinstance(wartosc, (tuple, list)) else str(wartosc).split()
+    return [int(float(str(x))) for x in czesci] or [0]
+
+
+def _suma_par(wartosc) -> int:
+    """Łączny padx/pady: "n" znaczy n z obu stron, "a b" – a z jednej i b z drugiej."""
+    liczby = _liczby(wartosc)
+    return liczby[0] + liczby[-1] if len(liczby) > 1 else 2 * liczby[0]
+
+
+def _padding(ramka) -> tuple[int, int, int, int]:
+    """Wewnętrzny margines ramki ttk jako (lewo, góra, prawo, dół); brakujące jak w Tk."""
+    p = _liczby(ramka.cget("padding") or 0)
+    lewo = p[0]
+    gora = p[1] if len(p) > 1 else lewo
+    prawo = p[2] if len(p) > 2 else lewo
+    dol = p[3] if len(p) > 3 else gora
+    return lewo, gora, prawo, dol
+
+
+class Zawijany(ttk.Frame):
+    """Elementy obok siebie, a gdy okno jest za wąskie – w kilku wierszach (jak tekst).
+
+    Elementy muszą być dziećmi tej ramki. Element dodany z prawy=True stoi zawsze przy prawej
+    krawędzi (na całą wysokość), a pozostałe zawijają się na lewo od niego."""
+
+    def __init__(self, master, odstep_wierszy=6, **kw):
+        super().__init__(master, **kw)
+        self.odstep_wierszy = odstep_wierszy
+        self._elementy: list[tuple[tk.Widget, int]] = []
+        self._prawy: tuple[tk.Widget, int] | None = None
+        self._zaplanowane = False
+        self.bind("<Configure>", lambda e: self._zaplanuj(), add="+")
+
+    def dodaj(self, element, odstep=0, prawy=False):
+        """odstep – ile pikseli wolnego miejsca przed elementem (gdy nie zaczyna wiersza)."""
+        if prawy:
+            self._prawy = (element, odstep)
+        else:
+            self._elementy.append((element, odstep))
+        # element może zmienić rozmiar (np. inny tekst) – wtedy trzeba ułożyć wszystko od nowa
+        element.bind("<Configure>", lambda e: self._zaplanuj(), add="+")
+        self._zaplanuj()
+        return element
+
+    def _zaplanuj(self):
+        if not self._zaplanowane:
+            self._zaplanowane = True
+            self.after_idle(self._uloz)
+
+    def _wiersze(self, szer: int) -> list[list[int]]:
+        if self._prawy:
+            szer -= self._prawy[0].winfo_reqwidth() + self._prawy[1]
+        return podziel_na_wiersze([e.winfo_reqwidth() for e, _ in self._elementy],
+                                  [o for _, o in self._elementy], szer)
+
+    def _wysokosci_wierszy(self, wiersze) -> list[int]:
+        return [max(self._elementy[i][0].winfo_reqheight() for i in w) for w in wiersze]
+
+    def wysokosc_dla(self, szer: int) -> int:
+        """Wysokość, jakiej potrzebują elementy przy danej szerokości ramki."""
+        wys = self._wysokosci_wierszy(self._wiersze(szer))
+        h = sum(wys) + self.odstep_wierszy * max(0, len(wys) - 1)
+        return max(h, self._prawy[0].winfo_reqheight()) if self._prawy else h
+
+    def szerokosc_minimalna(self) -> int:
+        """Najmniejsza szerokość, przy której nic nie jest ucięte (każdy element w osobnym wierszu)."""
+        m = max((e.winfo_reqwidth() for e, _ in self._elementy), default=0)
+        return m + (self._prawy[0].winfo_reqwidth() + self._prawy[1] if self._prawy else 0)
+
+    def szerokosc_w_jednym_wierszu(self) -> int:
+        s = sum(e.winfo_reqwidth() + o for e, o in self._elementy[1:])
+        s += self._elementy[0][0].winfo_reqwidth() if self._elementy else 0
+        return s + (self._prawy[0].winfo_reqwidth() + self._prawy[1] if self._prawy else 0)
+
+    def _uloz(self):
+        self._zaplanowane = False
+        if not self.winfo_exists():
+            return
+        szer = self.winfo_width()
+        if szer <= 1:   # jeszcze niepokazana – na razie jeden wiersz
+            szer = self.szerokosc_w_jednym_wierszu()
+        wiersze = self._wiersze(szer)
+        wysokosci = self._wysokosci_wierszy(wiersze)
+        calosc = self.wysokosc_dla(szer)
+        # wiersze wyśrodkowane w pionie (gdy prawy element jest wyższy)
+        y = (calosc - sum(wysokosci) - self.odstep_wierszy * max(0, len(wiersze) - 1)) // 2
+        for wiersz, h in zip(wiersze, wysokosci):
+            x = 0
+            for n, i in enumerate(wiersz):
+                element, odstep = self._elementy[i]
+                x += odstep if n else 0
+                element.place(x=x, y=y + (h - element.winfo_reqheight()) // 2)
+                x += element.winfo_reqwidth()
+            y += h + self.odstep_wierszy
+        if self._prawy:
+            self._prawy[0].place(relx=1.0, y=0, anchor="ne", height=calosc)
+        # ramka prosi o szerokość jednego wiersza, a o wysokość – taką, jakiej trzeba teraz
+        szer_jeden = self.szerokosc_w_jednym_wierszu()
+        if (_liczby(self.cget("width"))[0], _liczby(self.cget("height"))[0]) != (szer_jeden, calosc):
+            self.configure(width=szer_jeden, height=calosc)
+
+
+class ChowanyGdyCiasno:
+    """Chowa mniej ważny element poziomego wiersza (pack), gdy wiersz jest dla niego za wąski.
+
+    Bez tego pack obcina w połowie to, co spakowano jako ostatnie (np. przycisk)."""
+
+    def __init__(self, wiersz: ttk.Frame, element: tk.Widget, **opcje_pack):
+        self.wiersz, self.element, self.opcje = wiersz, element, opcje_pack
+        wiersz.bind("<Configure>", lambda e: self.sprawdz(), add="+")
+
+    def potrzebna_szerokosc(self, z_elementem=True) -> int:
+        suma = 0
+        for w in self.wiersz.pack_slaves():
+            if w is not self.element:
+                info = w.pack_info()
+                suma += w.winfo_reqwidth() + _suma_par(info.get("padx", 0)) + _suma_par(info.get("ipadx", 0))
+        if z_elementem:
+            suma += self.element.winfo_reqwidth() + _suma_par(self.opcje.get("padx", 0))
+        lewo, _, prawo, _ = _padding(self.wiersz)
+        return suma + lewo + prawo
+
+    def sprawdz(self):
+        szer = self.wiersz.winfo_width()
+        if szer <= 1:
+            return
+        widoczny = bool(self.element.winfo_manager())
+        miesci_sie = szer >= self.potrzebna_szerokosc()
+        if miesci_sie and not widoczny:
+            self.element.pack(**self.opcje)
+        elif not miesci_sie and widoczny:
+            self.element.pack_forget()
+
+
+def zawijaj_do_szerokosci(etykieta: ttk.Label, minimum=200):
+    """Tekst etykiety (spakowanej z fill="x") zawija się do jej bieżącej szerokości."""
+    etykieta.bind("<Configure>", lambda e: abs(_liczby(etykieta.cget("wraplength") or 0)[0] - e.width) > 4
+                  and etykieta.configure(wraplength=max(minimum, e.width)), add="+")
+
+
 # ------------------------------------------------------------------ edytor kroku
 class EdytorKroku(tk.Toplevel):
     def __init__(self, app: "Aplikacja", krok: dict, nowy=False):
@@ -594,29 +754,34 @@ class Aplikacja:
         r = self.root
         self.cz = wyglad.Czcionki(r)
         self.p = wyglad.zastosuj(r, self.ust["motyw"], self.cz)
-        skala = max(1.0, r.winfo_fpixels("1i") / 96)
+        self._skala = skala = max(1.0, r.winfo_fpixels("1i") / 96)
+        # Wstępny rozmiar; minimalny (i ewentualnie większy) ustala _ustal_rozmiar_minimalny,
+        # gdy już wiadomo, ile miejsca potrzebują elementy okna.
         szer = min(int(1140 * skala), int(r.winfo_screenwidth() * 0.92))
         wys = min(int(740 * skala), int(r.winfo_screenheight() * 0.86))
         r.geometry(f"{szer}x{wys}")
-        r.minsize(min(int(920 * skala), szer), min(int(580 * skala), wys))
         r.attributes("-topmost", bool(self.ust["zawsze_na_wierzchu"]))
         self._ikona = wyglad.ikona(r)
         r.iconphoto(True, self._ikona)
 
         n, o, p = self.ust["skrot_nagrywanie"], self.ust["skrot_odtwarzanie"], self.ust["skrot_pauza"]
 
-        # ---- nagłówek
+        # ---- nagłówek (podtytuł znika, gdy okno jest za wąskie)
         nag = ttk.Frame(r, style="Panel.TFrame", padding=(18, 10, 12, 10))
         nag.pack(fill="x")
-        ttk.Label(nag, text="Makro", style="Tytul.TLabel").pack(side="left")
-        ttk.Label(nag, text="nagrywanie i powtarzanie ruchów",
-                  style="PanelDim.TLabel").pack(side="left", padx=(10, 28), pady=(6, 0))
-        for tekst, cmd in [("Nowe", self.nowe), ("Otwórz…", self.otworz), ("Zapisz", self.zapisz),
-                           ("Zapisz jako…", self.zapisz_jako)]:
-            ttk.Button(nag, text=tekst, style="Panel.TButton", command=cmd).pack(side="left")
+        tytul = ttk.Label(nag, text="Makro", style="Tytul.TLabel")
+        tytul.pack(side="left")
+        podtytul = ttk.Label(nag, text="nagrywanie i powtarzanie ruchów", style="PanelDim.TLabel")
+        podtytul.pack(side="left", padx=(10, 0), pady=(6, 0))
+        for i, (tekst, cmd) in enumerate([("Nowe", self.nowe), ("Otwórz…", self.otworz),
+                                          ("Zapisz", self.zapisz), ("Zapisz jako…", self.zapisz_jako)]):
+            ttk.Button(nag, text=tekst, style="Panel.TButton", command=cmd).pack(
+                side="left", padx=(28 if i == 0 else 0, 0))
         ttk.Button(nag, text="Pomoc", style="Panel.TButton", command=self.pomoc).pack(side="right")
         self.b_motyw = ttk.Button(nag, style="Panel.TButton", command=self.przelacz_motyw)
         self.b_motyw.pack(side="right", padx=(0, 4))
+        self._podtytul = ChowanyGdyCiasno(nag, podtytul, side="left", padx=(10, 0), pady=(6, 0),
+                                          after=tytul)
         self._sep_naglowka = ttk.Separator(r)
         self._sep_naglowka.pack(fill="x")
 
@@ -629,13 +794,11 @@ class Aplikacja:
                    command=self.uruchom_ponownie_jako_admin).pack(side="right", padx=(12, 4))
         napis = ttk.Label(self.f_baner, textvariable=self.v_baner, style="Baner.TLabel", justify="left")
         napis.pack(side="left", fill="x", expand=True)
-        # tekst zawija się do dostępnej szerokości (okno może być węższe lub szersze)
-        napis.bind("<Configure>", lambda e: abs(int(napis.cget("wraplength") or 0) - e.width) > 4
-                   and napis.configure(wraplength=max(200, e.width)))
+        zawijaj_do_szerokosci(napis)   # okno może być węższe lub szersze
         self._baner_widoczny = False
 
         # ---- główne akcje
-        akcje = ttk.Frame(r, padding=(16, 14, 16, 6))
+        self._akcje = akcje = ttk.Frame(r, padding=(16, 14, 16, 6))
         akcje.pack(fill="x")
         self.b_nagraj = ttk.Button(akcje, style="Nagraj.TButton",
                                    command=lambda: self.przelacz_nagrywanie(z_gry=False))
@@ -652,88 +815,113 @@ class Aplikacja:
                   ).pack(side="right")
 
         if not self.system.dziala:
-            ttk.Label(r, text="Tryb podglądu: to nie jest Windows – program nie będzie naciskał klawiszy "
-                              "ani nagrywał. Możesz edytować i zapisywać makra.",
-                      style="Ostrzezenie.TLabel", padding=(18, 2)).pack(fill="x")
+            podglad = ttk.Label(r, text="Tryb podglądu: to nie jest Windows – program nie będzie naciskał "
+                                        "klawiszy ani nagrywał. Możesz edytować i zapisywać makra.",
+                                style="Ostrzezenie.TLabel", padding=(18, 2))
+            podglad.pack(fill="x")
+            zawijaj_do_szerokosci(podglad)
 
-        # ---- opcje nagrywania
+        # ---- opcje nagrywania (przy wąskim oknie zawijają się na drugi wiersz)
         ramka = ttk.LabelFrame(r, text="  NAGRYWANIE  ", padding=(14, 8, 14, 10))
         ramka.pack(fill="x", padx=16, pady=(8, 4))
+        self.z_nagrywanie = z = Zawijany(ramka, odstep_wierszy=2)
+        z.pack(fill="x")
         self.v_n_klaw = tk.BooleanVar(value=self.ust["nagrywaj_klawiature"])
         self.v_n_mysz = tk.BooleanVar(value=self.ust["nagrywaj_mysz"])
         self.v_n_pad = tk.BooleanVar(value=self.ust["nagrywaj_pad"])
         for tekst, v in [("Klawiatura", self.v_n_klaw), ("Przyciski i kółko myszy", self.v_n_mysz),
                          ("Kontroler (pad)", self.v_n_pad)]:
-            ttk.Checkbutton(ramka, text=tekst, variable=v,
-                            command=self._zapisz_opcje).pack(side="left", padx=(0, 18))
-        ttk.Label(ramka, text="Ruch myszy:").pack(side="left", padx=(6, 6))
+            z.dodaj(ttk.Checkbutton(z, text=tekst, variable=v, command=self._zapisz_opcje), odstep=18)
+        ruch = ttk.Frame(z)
+        ttk.Label(ruch, text="Ruch myszy:").pack(side="left", padx=(0, 6))
         self.v_ruch = tk.StringVar(value=dict(RUCH_MYSZY).get(self.ust["ruch_myszy"], RUCH_MYSZY[0][1]))
-        cb = ttk.Combobox(ramka, values=[t for _, t in RUCH_MYSZY], textvariable=self.v_ruch,
-                          state="readonly", width=32)
+        # lista tylko tak szeroka, jak najdłuższa opcja (szerokość podaje się w znakach "0")
+        znaki = math.ceil(max(self.cz.zwykla.measure(t) for _, t in RUCH_MYSZY) / self.cz.zwykla.measure("0"))
+        cb = ttk.Combobox(ruch, values=[t for _, t in RUCH_MYSZY], textvariable=self.v_ruch,
+                          state="readonly", width=znaki + 1)
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda e: self._zapisz_opcje())
-        prawa = ttk.Frame(ramka)
-        prawa.pack(side="right")
+        z.dodaj(ruch, odstep=24)
+        prawa = ttk.Frame(z)
         self.v_top = tk.BooleanVar(value=bool(self.ust["zawsze_na_wierzchu"]))
         ttk.Checkbutton(prawa, text="Okno zawsze na wierzchu", variable=self.v_top,
-                        command=self._zmiana_top).pack(anchor="w")
+                        command=self._zmiana_top).pack(anchor="w", expand=True)
         self.v_admin = tk.BooleanVar(value=bool(self.ust["jako_administrator"]))
         if self.system.dziala:
             ttk.Checkbutton(prawa, text="Uruchamiaj jako administrator", variable=self.v_admin,
-                            command=self._zmiana_admin).pack(anchor="w")
+                            command=self._zmiana_admin).pack(anchor="w", expand=True)
+        z.dodaj(prawa, odstep=24, prawy=True)
 
         # ---- pasek stanu (pakowany przed listą, żeby nie znikał przy małym oknie)
         stan = ttk.Frame(r, style="Panel.TFrame", padding=(14, 8))
         stan.pack(fill="x", side="bottom")
         self.l_stan = tk.Label(stan, width=18, padx=10, pady=4, bd=0, font=self.cz.mala_pogr)
         self.l_stan.pack(side="left")
+        # szacunek przed komunikatem: przy wąskim oknie obcinany jest komunikat, nie szacunek
+        self.v_szacunek = tk.StringVar()
+        ttk.Label(stan, textvariable=self.v_szacunek, style="PanelDim.TLabel").pack(side="right")
         self.v_status = tk.StringVar()
         ttk.Label(stan, textvariable=self.v_status, style="Panel.TLabel",
                   padding=(12, 0)).pack(side="left", fill="x", expand=True)
-        self.v_szacunek = tk.StringVar()
-        ttk.Label(stan, textvariable=self.v_szacunek, style="PanelDim.TLabel").pack(side="right")
 
-        # ---- ustawienia odtwarzania
+        # ---- ustawienia odtwarzania (też zawijane)
         dol = ttk.LabelFrame(r, text="  ODTWARZANIE  ", padding=(14, 8, 14, 10))
         dol.pack(fill="x", padx=16, pady=(4, 12), side="bottom")
-        ttk.Label(dol, text="Powtórz:").pack(side="left")
+        self.z_odtwarzanie = z = Zawijany(dol, odstep_wierszy=6)
+        z.pack(fill="x")
+        grupa = ttk.Frame(z)
+        ttk.Label(grupa, text="Powtórz:").pack(side="left")
         self.v_powt = tk.StringVar()
-        ttk.Spinbox(dol, from_=0, to=1000000, textvariable=self.v_powt, width=7).pack(side="left", padx=6)
-        ttk.Label(dol, text="razy  (0 = bez końca)", style="Dim.TLabel").pack(side="left", padx=(0, 22))
-        ttk.Label(dol, text="Przerwa między powtórzeniami:").pack(side="left", padx=(0, 6))
-        self.p_przerwa = PoleZakresu(dol, [0, 0], szerokosc=6)
-        self.p_przerwa.pack(side="left", padx=(0, 22))
-        ttk.Label(dol, text="Opóźnienie startu:").pack(side="left")
+        ttk.Spinbox(grupa, from_=0, to=1000000, textvariable=self.v_powt, width=7).pack(side="left", padx=6)
+        ttk.Label(grupa, text="razy  (0 = bez końca)", style="Dim.TLabel").pack(side="left")
+        z.dodaj(grupa)
+        grupa = ttk.Frame(z)
+        ttk.Label(grupa, text="Przerwa między powtórzeniami:").pack(side="left", padx=(0, 6))
+        self.p_przerwa = PoleZakresu(grupa, [0, 0], szerokosc=6)
+        self.p_przerwa.pack(side="left")
+        z.dodaj(grupa, odstep=22)
+        grupa = ttk.Frame(z)
+        ttk.Label(grupa, text="Opóźnienie startu:").pack(side="left")
         self.v_opozn = tk.StringVar()
-        ttk.Spinbox(dol, from_=0, to=60, textvariable=self.v_opozn, width=4).pack(side="left", padx=6)
-        ttk.Label(dol, text="s").pack(side="left")
+        ttk.Spinbox(grupa, from_=0, to=60, textvariable=self.v_opozn, width=4).pack(side="left", padx=6)
+        ttk.Label(grupa, text="s").pack(side="left")
+        z.dodaj(grupa, odstep=22)
         for v in (self.v_powt, self.v_opozn, self.p_przerwa.v_od, self.p_przerwa.v_do, self.p_przerwa.v_los):
             v.trace_add("write", lambda *_: self._zmiana_ustawien_odtwarzania())
 
         # ---- lista kroków + przyciski
-        srodek = ttk.Frame(r, padding=(16, 6, 16, 4))
+        self._srodek = srodek = ttk.Frame(r, padding=(16, 6, 16, 4))
         srodek.pack(fill="both", expand=True)
+        # Kolumna przycisków pakowana pierwsza: przy wąskim oknie zwęża się lista, nie przyciski.
+        self._prawa = prawa = ttk.Frame(srodek, padding=(14, 0, 0, 0))
+        prawa.pack(side="right", fill="y")
         lewa = ttk.Frame(srodek)
         lewa.pack(side="left", fill="both", expand=True)
-        narzedzia = ttk.Frame(lewa, padding=(0, 8, 0, 0))
+        self._narzedzia = narzedzia = ttk.Frame(lewa, padding=(0, 8, 0, 0))
         narzedzia.pack(side="bottom", fill="x")
         ttk.Label(narzedzia, text="ZAZNACZONY KROK", style="Sekcja.TLabel").pack(side="left", padx=(0, 10))
         for tekst, cmd in [("✎  Edytuj…", self.edytuj), ("⧉  Duplikuj", self.duplikuj),
                            ("✕  Usuń", self.usun), ("▲  W górę", lambda: self.przesun(-1)),
                            ("▼  W dół", lambda: self.przesun(1))]:
             ttk.Button(narzedzia, text=tekst, style="Maly.TButton", command=cmd).pack(side="left", padx=(0, 6))
-        ttk.Label(narzedzia, text="dwuklik = edycja", style="Dim.TLabel").pack(side="right")
+        dwuklik = ttk.Label(narzedzia, text="dwuklik = edycja", style="Dim.TLabel")
+        dwuklik.pack(side="right")
+        self._dwuklik = ChowanyGdyCiasno(narzedzia, dwuklik, side="right")
         kolumny = ("nr", "typ", "szczegoly", "czas")
         self.lista = ttk.Treeview(lewa, columns=kolumny, show="headings", selectmode="browse")
-        for kol, tekst, szer, rozc in [("nr", "#", 44, False), ("typ", "KROK", 150, False),
-                                       ("szczegoly", "CO ROBI", 470, True), ("czas", "CZAS", 120, False)]:
+        for kol, tekst, szer in [("nr", "#", 44), ("typ", "KROK", 150), ("szczegoly", "CO ROBI", 470),
+                                 ("czas", "CZAS", 120)]:
             self.lista.heading(kol, text=tekst, anchor="w")
-            self.lista.column(kol, width=int(szer * skala), stretch=rozc, anchor="w")
+            self.lista.column(kol, width=int(szer * skala), stretch=False, anchor="w")
+        # „Co robi” wypełnia resztę szerokości. Liczone tu, bo rozciąganie kolumn w ttk nie zwęża
+        # ich, gdy lista od początku jest węższa niż suma kolumn – wtedy znikałaby kolumna „Czas”.
+        self.lista.bind("<Configure>", self._dopasuj_kolumny, add="+")
         self._konfiguruj_tagi()
         przewijak = ttk.Scrollbar(lewa, orient="vertical", command=self.lista.yview)
         self.lista.configure(yscrollcommand=przewijak.set)
         self.lista.pack(side="left", fill="both", expand=True)
         przewijak.pack(side="left", fill="y")
+        self._przewijak = przewijak
         self.lista.bind("<Double-1>", lambda e: self.edytuj())
         self.lista.bind("<Return>", lambda e: self.edytuj())
         self.lista.bind("<Delete>", lambda e: self.usun())
@@ -741,18 +929,94 @@ class Aplikacja:
                                text=f"Brak kroków\n\nKliknij  „●  Nagraj”  (albo {n} w grze)\n"
                                     "albo dodaj kroki przyciskami po prawej.")
 
-        prawa = ttk.Frame(srodek, padding=(14, 0, 0, 0))
-        prawa.pack(side="left", fill="y")
         ttk.Label(prawa, text="DODAJ KROK", style="Sekcja.TLabel").pack(anchor="w", pady=(0, 6))
+        self._przyciski_boczne = []
         for typ in ("klawisz", "mysz", "pad", "galka", "ruch_myszy", "czekaj"):
             tekst = {"mysz": "Przycisk myszy"}.get(typ, model.TYPY[typ])
-            ttk.Button(prawa, text=f"{SYMBOLE[typ]}   {tekst}", width=20, style="Boczny.TButton",
-                       command=lambda t=typ: self.dodaj_krok(t)).pack(fill="x", pady=2)
+            b = ttk.Button(prawa, text=f"{SYMBOLE[typ]}   {tekst}", width=20, style="Boczny.TButton",
+                           command=lambda t=typ: self.dodaj_krok(t))
+            b.pack(fill="x", pady=2)
+            self._przyciski_boczne.append(b)
+        self._boczne_ciasne = False
+        self._boczne_normalne_h = 0   # ustalane niżej, gdy znane są rozmiary
+        srodek.bind("<Configure>", lambda e: self._dopasuj_przyciski_boczne(e.height), add="+")
 
         self._zastosuj_motyw(pierwszy_raz=True)
         r.bind("<Control-s>", lambda e: self.zapisz())
         r.bind("<Control-o>", lambda e: self.otworz())
         r.bind("<Control-n>", lambda e: self.nowe())
+
+        # Wysokość kolumny „Dodaj krok” w zwykłej i w niższej wersji (do rozmiaru minimalnego).
+        r.update_idletasks()
+        b = self._przyciski_boczne[0]
+        wysoki = b.winfo_reqheight()
+        b.configure(style="BocznyCiasny.TButton")
+        niski = b.winfo_reqheight()
+        b.configure(style="Boczny.TButton")
+        self._boczne_normalne_h = prawa.winfo_reqheight()
+        # niższe przyciski i odstęp 2 zamiast 4 px między nimi
+        self._boczne_ciasne_h = self._boczne_normalne_h - len(self._przyciski_boczne) * (wysoki - niski + 2)
+        # <Configure> środka mógł przyjść już w update_idletasks, zanim znana była ta wysokość
+        self._dopasuj_przyciski_boczne(srodek.winfo_height())
+        self._ustal_rozmiar_minimalny()
+
+    # ================================================================== dopasowanie do rozmiaru okna
+    def _dopasuj_kolumny(self, e):
+        stale = sum(_liczby(self.lista.column(k, "width"))[0] for k in ("nr", "typ", "czas"))
+        szer = max(int(120 * self._skala), e.width - stale - 4)   # 4 px na obramowanie listy
+        if _liczby(self.lista.column("szczegoly", "width"))[0] != szer:
+            self.lista.column("szczegoly", width=szer)
+
+    def _dopasuj_przyciski_boczne(self, wysokosc: int):
+        """Gdy okno jest za niskie na kolumnę „Dodaj krok”, jej przyciski robią się niższe."""
+        if wysokosc <= 1 or not self._boczne_normalne_h:
+            return
+        _, gora, _, dol = _padding(self._srodek)
+        ciasne = wysokosc - gora - dol < self._boczne_normalne_h
+        if ciasne != self._boczne_ciasne:
+            self._boczne_ciasne = ciasne
+            for b in self._przyciski_boczne:
+                b.configure(style="BocznyCiasny.TButton" if ciasne else "Boczny.TButton")
+                b.pack_configure(pady=(0, 2) if ciasne else 2)
+
+    def _ustal_rozmiar_minimalny(self):
+        """Najmniejszy rozmiar okna, przy którym nic nie jest ucięte.
+
+        Liczony z rozmiarów elementów w najciaśniejszym układzie: bez podtytułu i podpowiedzi
+        „dwuklik = edycja”, z opcjami zawiniętymi w kilka wierszy i z niższymi przyciskami
+        bocznymi. Nie mniejszy niż 920×580 (razy skala ekranu) i nie większy niż ekran
+        (z takim samym zapasem na pasek zadań i belkę tytułu jak rozmiar domyślny)."""
+        r, s = self.root, self._skala
+        r.update_idletasks()
+        # o ile ramka zawijana jest węższa od okna (marginesy i obramowanie jej ramki)
+        zawijane = [(z, z.master.winfo_reqwidth() - z.winfo_reqwidth()
+                     + _suma_par(z.master.pack_info()["padx"])) for z in (self.z_nagrywanie, self.z_odtwarzanie)]
+        stale_kolumny = sum(_liczby(self.lista.column(k, "width"))[0] for k in ("nr", "typ", "czas"))
+        lewa = max(self._dwuklik.potrzebna_szerokosc(z_elementem=False),
+                   stale_kolumny + int(120 * s) + self._przewijak.winfo_reqwidth())
+        lewo, gora, prawo, dol = _padding(self._srodek)
+        potrzebna_w = max(self._podtytul.potrzebna_szerokosc(z_elementem=False),
+                          self._akcje.winfo_reqwidth(),
+                          *(margines + z.szerokosc_minimalna() for z, margines in zawijane),
+                          lewo + self._prawa.winfo_reqwidth() + lewa + prawo)
+        max_w = min(r.wm_maxsize()[0], int(r.winfo_screenwidth() * 0.92))
+        max_h = min(r.wm_maxsize()[1], int(r.winfo_screenheight() * 0.86))
+        min_w = min(max(int(920 * s), potrzebna_w), max_w)
+
+        # wysokość przy tej szerokości: zawinięte opcje są wyższe, a środek – najniższy możliwy
+        h = r.winfo_reqheight()
+        for z, margines in zawijane:
+            h += z.wysokosc_dla(min_w - margines) - z.winfo_reqheight()
+        wiersz = _liczby(ttk.Style(r).lookup("Treeview", "rowheight") or 0)[0]
+        lista_h = self._narzedzia.winfo_reqheight() + 4 * wiersz   # nagłówek + 3 wiersze
+        h += gora + max(self._boczne_ciasne_h, lista_h) + dol - self._srodek.winfo_reqheight()
+        min_h = min(max(int(580 * s), h), max_h)
+        if potrzebna_w > max_w or h > max_h:
+            log.warning("Ekran za mały na całe okno: potrzeba %dx%d, mieści się %dx%d",
+                        potrzebna_w, h, max_w, max_h)
+        if (min_w, min_h) != tuple(r.wm_minsize()):
+            log.info("Minimalny rozmiar okna: %dx%d (skala %.2f)", min_w, min_h, s)
+            r.minsize(min_w, min_h)   # mniejsze okno Tk sam powiększy
 
     # ================================================================== motyw
     def _konfiguruj_tagi(self):
@@ -772,6 +1036,9 @@ class Aplikacja:
         self._odswiez_odznake()
         self.b_motyw.configure(text="☀  Jasny motyw" if ciemny else "☾  Ciemny motyw")
         self.system.ciemny_pasek(self.root, ciemny)
+        if not pierwszy_raz:   # napis na przycisku motywu ma inną szerokość
+            self._ustal_rozmiar_minimalny()
+            self._podtytul.sprawdz()
 
     def przelacz_motyw(self):
         self.ust["motyw"] = "jasny" if self.ust["motyw"] == "ciemny" else "ciemny"
@@ -1173,11 +1440,14 @@ class Aplikacja:
         self.f_baner.pack(fill="x", after=self._sep_naglowka)
         self._baner_widoczny = True
         self._dzwiek("blad")
+        # pasek zabiera wysokość liście – okno może potrzebować więcej (po zawinięciu tekstu)
+        self.root.after(100, self._ustal_rozmiar_minimalny)
 
     def _ukryj_baner(self):
         self._baner_odrzucony = True
         self._baner_widoczny = False
         self.f_baner.pack_forget()
+        self._ustal_rozmiar_minimalny()
 
     def _zmiana_admin(self):
         self.ust["jako_administrator"] = self.v_admin.get()
