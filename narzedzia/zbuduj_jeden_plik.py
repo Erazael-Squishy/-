@@ -26,6 +26,8 @@ import sys
 import traceback
 
 KATALOG = os.path.dirname(os.path.abspath(__file__))
+# moduły dołączane przez instalator (vgamepad – wirtualny pad); pip-owe wersje mają pierwszeństwo
+sys.path.append(os.path.join(KATALOG, "biblioteki"))
 
 ZRODLA = {}
 @@ZRODLA@@

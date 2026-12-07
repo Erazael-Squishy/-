@@ -216,6 +216,16 @@ def ustaw_dpi():
         pass
 
 
+def ustaw_id_aplikacji():
+    """Własny identyfikator na pasku zadań: pokazuje ikonę Makro zamiast ikony Pythona."""
+    try:
+        f = ctypes.WinDLL("shell32").SetCurrentProcessExplicitAppUserModelID
+        f.restype, f.argtypes = ctypes.c_long, [wintypes.LPCWSTR]
+        f("Makro.NagrywanieMakr")
+    except (AttributeError, OSError):
+        pass
+
+
 def nazwa_klawisza_systemowa(scan: int, ext: bool) -> str | None:
     bufor = ctypes.create_unicode_buffer(64)
     n = GetKeyNameTextW((scan << 16) | (int(bool(ext)) << 24), bufor, 64)
@@ -325,14 +335,18 @@ class WyjscieWindows:
             import vgamepad
         except ImportError:
             return False, ("Brak modułu vgamepad – potrzebny do odtwarzania kontrolera.\n"
-                           "Uruchom plik instaluj.bat (albo: py -m pip install vgamepad)."), False
-        except Exception as e:   # vgamepad łączy się ze sterownikiem już przy imporcie
-            return False, ("Nie udało się połączyć ze sterownikiem ViGEmBus (wirtualny pad).\n"
-                           f"Zainstaluj go ponownie (instaluj.bat) i uruchom komputer ponownie.\n\n{e}"), False
+                           "Zainstaluj Makro instalatorem (Makro_instalator.exe) albo uruchom "
+                           "instaluj.bat z wersji ZIP."), False
+        except Exception as e:
+            return False, f"Nie udało się wczytać modułu vgamepad:\n{e}", False
         try:
             self._pad = vgamepad.VX360Gamepad()
-        except Exception as e:
-            return False, f"Nie udało się utworzyć wirtualnego pada:\n{e}", False
+        except Exception as e:   # najczęściej: brak sterownika ViGEmBus
+            return False, ("Nie udało się utworzyć wirtualnego pada – prawdopodobnie brakuje "
+                           "sterownika ViGEmBus.\n"
+                           "Uruchom ponownie Makro_instalator.exe i zaznacz „Sterownik wirtualnego "
+                           "pada” (w wersji ZIP: instaluj.bat), potem uruchom ponownie komputer."
+                           f"\n\n{e}"), False
         return True, "", True
 
     def pad(self, stan):
@@ -592,6 +606,7 @@ class SystemWindows:
 
     def __init__(self):
         ustaw_dpi()
+        ustaw_id_aplikacji()
         winmm.timeBeginPeriod(1)   # dokładniejsze odmierzanie czasu (1 ms zamiast ~16 ms)
         self.wyjscie = WyjscieWindows()
         self.xinput = _zaladuj_xinput()

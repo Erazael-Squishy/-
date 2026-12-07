@@ -16,16 +16,42 @@ Prosty program dla Windows w stylu TinyTask, ale z dodatkami:
 
 ## Instalacja
 
-1. Zainstaluj **Python 3.9 lub nowszy** z <https://www.python.org/downloads/>.
-   W instalatorze zaznacz **„Add python.exe to PATH”**.
-2. Pobierz program i **rozpakuj ZIP** (prawy przycisk → „Wyodrębnij wszystkie…”).
-   Nie uruchamiaj go z wnętrza archiwum.
-3. *(Opcjonalnie, tylko do odtwarzania kroków kontrolera)* uruchom **`instaluj.bat`**.
+Makro potrzebuje **Pythona 3.9 lub nowszego** z <https://www.python.org/downloads/>
+(bezpłatny). Jeśli go nie masz, zainstaluj go najpierw. W instalatorze Pythona zaznacz
+**„Add python.exe to PATH”**, jeśli jest taka opcja.
+
+### Sposób 1: instalator (zalecany)
+
+1. Uruchom **`Makro_instalator.exe`**.
+   - Windows może pokazać okno „System Windows ochronił ten komputer”, bo instalator nie ma
+     płatnego podpisu cyfrowego. Kliknij **„Więcej informacji” → „Uruchom mimo to”**.
+2. Wybierz, co zainstalować:
+   - **Makro** (zawsze): program i skrót w menu Start,
+   - **Skrót na pulpicie**,
+   - **Sterownik wirtualnego pada (ViGEmBus)**: potrzebny tylko do *odtwarzania* kroków
+     kontrolera. Windows zapyta wtedy o zgodę administratora. Jeśli sterownik już jest
+     (np. po DS4Windows), instalator go pominie.
+3. Gotowe. Program uruchamiasz **skrótem „Makro”** na pulpicie albo w menu Start.
+
+Instalator nie potrzebuje uprawnień administratora. Program trafia do
+`%LOCALAPPDATA%\Programs\Makro`. Jeśli nie ma Pythona, instalator o tym powie
+i zaproponuje otwarcie strony python.org.
+
+**Aktualizacja:** uruchom nowszy instalator, a nadpisze on program. Makra i ustawienia zostają.
+**Odinstalowanie:** Ustawienia → Aplikacje → **Makro** → Odinstaluj. Makra w `Dokumenty\Makro`
+zostają. Sterownik pada usuwa się osobno („Nefarius Virtual Gamepad Emulation Bus Driver”).
+
+### Sposób 2: ZIP (bez instalowania)
+
+1. **Rozpakuj ZIP** (prawy przycisk → „Wyodrębnij wszystkie…”).
+   Nie uruchamiaj programu z wnętrza archiwum.
+2. *(Opcjonalnie, tylko do odtwarzania kroków kontrolera)* uruchom **`instaluj.bat`**.
    Zainstaluje on moduł `vgamepad` i sterownik ViGEmBus (wirtualny pad Xbox 360).
    Jeśli pojawi się okno instalatora sterownika, zaakceptuj je.
+3. Uruchom program **dwuklikiem na `Makro.pyw`**.
 
-Uruchamianie: **dwuklik na `Makro.pyw`**.
 Jeśli okno się nie pojawi, uruchom `uruchom_z_konsola.bat`, który pokaże komunikat błędu.
+Ten plik jest też w folderze programu po instalacji.
 
 ## Jak używać
 
@@ -92,9 +118,9 @@ uruchomieniu; dozwolone F1–F12).
 
 - **Nagrywanie** działa z padami zgodnymi z Xbox (XInput): Xbox 360, Xbox One / Series i wiele innych.
   Pad PlayStation nagrasz przez Steam Input albo DS4Windows (oba pokazują go grze jako pad Xbox).
-- **Odtwarzanie** kroków pada tworzy **wirtualny pad Xbox 360**. Wymaga to jednorazowego
-  uruchomienia `instaluj.bat`. Jeśli sterownika brakuje, program to zgłosi i odtworzy resztę
-  makra bez kroków pada.
+- **Odtwarzanie** kroków pada tworzy **wirtualny pad Xbox 360**. Potrzebny jest do tego sterownik
+  ViGEmBus: zaznacz go w instalatorze (w wersji ZIP uruchom `instaluj.bat`). Jeśli sterownika
+  brakuje, program to zgłosi i odtworzy resztę makra bez kroków pada.
 
 ## Porady do gier (np. Elden Ring)
 
@@ -116,7 +142,9 @@ uruchomieniu; dozwolone F1–F12).
 |---|---|
 | Gra nie reaguje na makro | Jeśli gra lub jej launcher działa jako administrator, uruchom Makro też jako administrator (program sam podpowie, gdy Windows zablokuje naciśnięcia). |
 | Skróty F8/F9/F10 nie działają w grze | To samo co wyżej: uruchom jako administrator. |
-| Odtwarzanie kroków pada nie działa | Uruchom `instaluj.bat`, zaakceptuj instalację ViGEmBus, zrestartuj komputer. |
+| „System Windows ochronił ten komputer” przy instalatorze | Kliknij „Więcej informacji” → „Uruchom mimo to”. Instalator nie ma płatnego podpisu cyfrowego. |
+| Skrót „Makro” nic nie robi | Brakuje Pythona: zainstaluj go z python.org, potem uruchom instalator Makro jeszcze raz (poprawi skróty). |
+| Odtwarzanie kroków pada nie działa | Uruchom instalator ponownie i zaznacz „Sterownik wirtualnego pada” (wersja ZIP: `instaluj.bat`). Zaakceptuj instalację ViGEmBus i zrestartuj komputer. |
 | Nie nagrywa pada | Pad musi działać jako Xbox/XInput (pad PlayStation przez Steam Input lub DS4Windows). |
 | „No module named 'makro'” albo „brakuje folderu makro” | Program uruchomiono z wnętrza ZIP-a. Rozpakuj go (prawy przycisk → „Wyodrębnij wszystkie…”) albo użyj wersji w jednym pliku. |
 | Antywirus ostrzega | Programy nagrywające klawisze bywają oznaczane „profilaktycznie”. Kod jest w całości w tym folderze. |
@@ -135,10 +163,22 @@ makro/windows.py        współpraca z Windows: symulowanie wejścia, nasłuch, 
 makro/wyglad.py         kolory i style (motyw ciemny i jasny)
 makro/atrapa.py         tryb podglądu na innych systemach (nic nie naciska)
 tests/                  testy silnika
-narzedzia/              zbuduj_jeden_plik.py – składa cały program w jeden plik dist/Makro.pyw
+instalator/             skrypt instalatora (NSIS), ikona i grafika
+narzedzia/              zbuduj_jeden_plik.py  – składa cały program w jeden plik dist/Makro.pyw
+                        zbuduj_instalator.py  – buduje dist/Makro_instalator.exe
+                        zbuduj_grafiki.py     – rysuje ikonę i grafikę instalatora
 ```
 
-### Plik .exe (opcjonalnie)
+### Budowanie instalatora
+
+Potrzebny jest [NSIS 3](https://nsis.sourceforge.io) (na Linuksie: `apt install nsis`).
+Przy pierwszym budowaniu skrypt pobiera z PyPI moduł `vgamepad` 0.2.0 i sprawdza jego sumę SHA-256.
+
+```bash
+python narzedzia/zbuduj_instalator.py
+```
+
+### Samodzielny plik .exe (opcjonalnie)
 
 `zbuduj_exe.bat` tworzy `dist\Makro.exe`. Ten plik działa na komputerach bez Pythona
 (sterownik ViGEmBus nadal jest potrzebny do kroków pada).
