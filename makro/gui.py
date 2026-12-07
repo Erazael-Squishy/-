@@ -23,8 +23,28 @@ if getattr(sys, "frozen", False):            # spakowane do .exe (PyInstaller)
     KATALOG = os.path.dirname(sys.executable)
 else:
     KATALOG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-KATALOG_MAKR = os.path.join(KATALOG, "makra")
-PLIK_USTAWIEN = os.path.join(KATALOG, "ustawienia.json")
+
+
+def _folder_dokumentow() -> str:
+    """Prawdziwy folder Dokumenty (także gdy jest przeniesiony do OneDrive)."""
+    try:
+        import ctypes
+        bufor = ctypes.create_unicode_buffer(1024)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, bufor) == 0 and bufor.value:
+            return bufor.value
+    except Exception:
+        pass
+    return os.path.join(os.path.expanduser("~"), "Documents")
+
+
+if sys.platform == "win32":
+    # Dane użytkownika poza folderem programu – nic nie zginie, nawet jeśli program
+    # zostanie uruchomiony prosto z archiwum ZIP albo przeniesiony.
+    KATALOG_MAKR = os.path.join(_folder_dokumentow(), "Makro")
+    PLIK_USTAWIEN = os.path.join(os.environ.get("APPDATA") or KATALOG_MAKR, "Makro", "ustawienia.json")
+else:
+    KATALOG_MAKR = os.path.join(KATALOG, "makra")
+    PLIK_USTAWIEN = os.path.join(KATALOG, "ustawienia.json")
 
 DOMYSLNE = {
     "skrot_nagrywanie": "F8",
@@ -67,6 +87,7 @@ def wczytaj_ustawienia() -> dict:
 
 def zapisz_ustawienia(u: dict):
     try:
+        os.makedirs(os.path.dirname(PLIK_USTAWIEN), exist_ok=True)
         with open(PLIK_USTAWIEN, "w", encoding="utf-8") as f:
             json.dump(u, f, ensure_ascii=False, indent=1)
     except OSError:

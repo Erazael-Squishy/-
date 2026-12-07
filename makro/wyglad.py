@@ -40,13 +40,13 @@ PALETY = {"ciemny": CIEMNY, "jasny": JASNY}
 
 class Czcionki:
     def __init__(self, root: tk.Misc):
-        domyslna = tkfont.nametofont("TkDefaultFont", root=root)
+        domyslna = tkfont.nametofont("TkDefaultFont")
         if sys.platform == "win32":
             domyslna.configure(family="Segoe UI", size=10)
         else:
             domyslna.configure(size=10)
         for nazwa in ("TkTextFont", "TkMenuFont", "TkHeadingFont"):
-            tkfont.nametofont(nazwa, root=root).configure(family=domyslna.cget("family"), size=10)
+            tkfont.nametofont(nazwa).configure(family=domyslna.cget("family"), size=10)
         self.zwykla = domyslna
         self.pogrubiona = domyslna.copy()
         self.pogrubiona.configure(weight="bold")

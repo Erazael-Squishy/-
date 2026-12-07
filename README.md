@@ -18,8 +18,8 @@ Prosty program dla Windows w stylu TinyTask, ale z dodatkami:
 
 1. Zainstaluj **Python 3.9 lub nowszy** z <https://www.python.org/downloads/>.
    W instalatorze zaznacz **„Add python.exe to PATH”**.
-2. Pobierz ten projekt (na GitHubie: zielony przycisk **Code → Download ZIP**) i rozpakuj go
-   w wybranym folderze.
+2. Pobierz program i **rozpakuj ZIP** (prawy przycisk → „Wyodrębnij wszystkie…”).
+   Nie uruchamiaj go z wnętrza archiwum.
 3. *(Opcjonalnie, tylko do odtwarzania kroków kontrolera)* uruchom **`instaluj.bat`**.
    Zainstaluje on moduł `vgamepad` i sterownik ViGEmBus (wirtualny pad Xbox 360).
    Jeśli pojawi się okno instalatora sterownika, zaakceptuj je.
@@ -85,7 +85,8 @@ Przy zatrzymaniu lub pauzie program **puszcza wszystkie wciśnięte klawisze i p
 więc postać nie zostanie z „wciśniętym W”. Program wydaje krótkie sygnały dźwiękowe przy
 starcie i końcu.
 
-Skróty można zmienić w pliku `ustawienia.json` (tworzy się po pierwszym uruchomieniu; dozwolone F1–F12).
+Skróty można zmienić w pliku `%APPDATA%\Makro\ustawienia.json` (tworzy się po pierwszym
+uruchomieniu; dozwolone F1–F12).
 
 ## Kontroler (pad)
 
@@ -117,11 +118,13 @@ Skróty można zmienić w pliku `ustawienia.json` (tworzy się po pierwszym uruc
 | Skróty F8/F9/F10 nie działają w grze | To samo co wyżej: uruchom jako administrator. |
 | Odtwarzanie kroków pada nie działa | Uruchom `instaluj.bat`, zaakceptuj instalację ViGEmBus, zrestartuj komputer. |
 | Nie nagrywa pada | Pad musi działać jako Xbox/XInput (pad PlayStation przez Steam Input lub DS4Windows). |
+| „No module named 'makro'” albo „brakuje folderu makro” | Program uruchomiono z wnętrza ZIP-a. Rozpakuj go (prawy przycisk → „Wyodrębnij wszystkie…”) albo użyj wersji w jednym pliku. |
 | Antywirus ostrzega | Programy nagrywające klawisze bywają oznaczane „profilaktycznie”. Kod jest w całości w tym folderze. |
 
 ## Pliki
 
-Makra zapisują się w folderze `makra/` jako pliki `.json`. Przykłady są w folderze `przyklady/`.
+Makra zapisują się domyślnie w folderze **Dokumenty\Makro** jako pliki `.json`.
+Przykłady są w folderze `przyklady/`.
 
 ```text
 Makro.pyw               uruchomienie programu (dwuklik)
@@ -132,6 +135,7 @@ makro/windows.py        współpraca z Windows: symulowanie wejścia, nasłuch, 
 makro/wyglad.py         kolory i style (motyw ciemny i jasny)
 makro/atrapa.py         tryb podglądu na innych systemach (nic nie naciska)
 tests/                  testy silnika
+narzedzia/              zbuduj_jeden_plik.py – składa cały program w jeden plik dist/Makro.pyw
 ```
 
 ### Plik .exe (opcjonalnie)
